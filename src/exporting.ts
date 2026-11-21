@@ -125,10 +125,20 @@ function blocks(node: Node, ctx: BlockCtx): Paragraph[] {
   }
   switch (node.tagName) {
     case 'P': {
-      // Indented with Tab / the indent button: half an inch a step.
+      // Indented with Tab / the indent buttons: half an inch a step for the whole paragraph, and half an inch more
+      // for the first line when it has a first-line indent.
       const steps = Number(node.dataset.indent) || 0;
+      const firstLine = node.dataset.firstLine === '1';
       const style = quoteStyle(ctx.quote);
-      const indent = steps ? { indent: { left: (style.indent?.left ? Number(style.indent.left) : 0) + 720 * steps } } : {};
+      const indent =
+        steps || firstLine
+          ? {
+              indent: {
+                left: (style.indent?.left ? Number(style.indent.left) : 0) + 720 * steps,
+                ...(firstLine ? { firstLine: 720 } : {}),
+              },
+            }
+          : {};
       return [new Paragraph({ children: inlineRuns(node), spacing: { after: 120 }, ...style, ...indent })];
     }
     case 'H1':

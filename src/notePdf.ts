@@ -44,6 +44,8 @@ interface ParaStyle {
   indent?: number;
   /** Text drawn to the left of the first line (a bullet or number), inside the indent. */
   marker?: string;
+  /** How much further in the first line starts (a first-line indent). */
+  firstLine?: number;
   align?: 'left' | 'right';
   after?: number;
   before?: number;
@@ -110,7 +112,9 @@ class Writer {
 
     // Words and the spaces between them, each measured in its own font; '\n' is a line break.
     const lines: Piece[][] = [[]];
-    let lineWidth = 0;
+    // A first-line indent takes up room at the start of the first line only.
+    const firstLine = style.firstLine ?? 0;
+    let lineWidth = firstLine;
     const push = (p: Piece) => {
       const line = lines[lines.length - 1];
       if (p.space) {
@@ -179,7 +183,7 @@ class Writer {
       }
       while (line.length && line[line.length - 1].space) line.pop();
       const used = line.reduce((w, p) => w + p.width, 0);
-      let x = style.align === 'right' ? left + width - used : left;
+      let x = style.align === 'right' ? left + width - used : left + (i === 0 ? firstLine : 0);
       for (const p of line) {
         if (p.mark) this.page.drawRectangle({ x, y: base - size * 0.22, width: p.width, height: size * 1.15, color: MARK });
         if (!p.space) this.page.drawText(p.text, { x, y: base, size, font: p.font, color: p.color ?? INK });
@@ -255,6 +259,7 @@ function block(w: Writer, node: Node, ctx: { quote: boolean; indent: number }) {
         after: ctx.quote ? 0 : 7,
         quote: ctx.quote,
         indent: ctx.indent + 24 * (Number(node.dataset.indent) || 0),
+        firstLine: node.dataset.firstLine === '1' ? 24 : 0,
         family,
       });
       return;

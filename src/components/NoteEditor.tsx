@@ -16,9 +16,9 @@ import {
 } from '@mantine/core';
 import { RichTextEditor } from '@mantine/tiptap';
 import Highlight from '@tiptap/extension-highlight';
-import { useEditor } from '@tiptap/react';
+import { useEditor, useEditorState } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
-import { ArrowLeft, CalendarCheck, Check, ChevronDown, ChevronUp, History, Copy, FileDown, FileText, FolderArchive, IndentDecrease, IndentIncrease, Loader2, Mail, PenLine, Share, Share2, Trash2, Type } from 'lucide-react';
+import { ArrowLeft, CalendarCheck, Check, ChevronDown, ChevronUp, History, Copy, FileDown, FileText, FolderArchive, IndentDecrease, IndentIncrease, Loader2, Mail, PenLine, PilcrowRight, Share, Share2, Trash2, Type } from 'lucide-react';
 import { Indent } from '../indent';
 import { canShare, copyNote, emailNote, exportNotesZip, exportPdf, exportWord, shareNote } from '../exporting';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -210,6 +210,8 @@ function Editor_({ initial, onBack, registerInserter, toast, reviewEveryDays }: 
     editorProps: { attributes: { class: 'prose', 'aria-label': 'Sermon notes' } },
     onUpdate: ({ editor }) => patch({ bodyHtml: editor.getHTML(), bodyText: editor.getText({ blockSeparator: '\n' }) }),
   });
+  // Whether the paragraph at the cursor has a first-line indent, so its toolbar button shows as on.
+  const firstLineOn = useEditorState({ editor, selector: ({ editor: e }) => !!e?.isActive({ firstLine: true }) });
 
   const insert = useCallback(
     (what: Insertion) => {
@@ -427,16 +429,24 @@ function Editor_({ initial, onBack, registerInserter, toast, reviewEveryDays }: 
             </RichTextEditor.ControlsGroup>
             <RichTextEditor.ControlsGroup>
               <RichTextEditor.Control
+                onClick={() => editor?.chain().focus().toggleFirstLineIndent().run()}
+                active={firstLineOn}
+                aria-label="Indent first line"
+                title="Indent first line (Tab)"
+              >
+                <PilcrowRight size={16} />
+              </RichTextEditor.Control>
+              <RichTextEditor.Control
                 onClick={() => editor?.chain().focus().outdent().run()}
-                aria-label="Decrease indent"
-                title="Decrease indent (Shift+Tab)"
+                aria-label="Move paragraph back"
+                title="Move paragraph back (Shift+Tab)"
               >
                 <IndentDecrease size={16} />
               </RichTextEditor.Control>
               <RichTextEditor.Control
                 onClick={() => editor?.chain().focus().indent().run()}
-                aria-label="Indent"
-                title="Indent (Tab)"
+                aria-label="Indent whole paragraph"
+                title="Indent whole paragraph (Tab again)"
               >
                 <IndentIncrease size={16} />
               </RichTextEditor.Control>
