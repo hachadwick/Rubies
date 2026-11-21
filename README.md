@@ -39,6 +39,8 @@ The UI is built with [Mantine](https://mantine.dev) components (theme in `src/th
 | Path | What |
 | --- | --- |
 | `public/kjv.json` | Compact KJV text: `books[book][chapter][verse]` |
+| `public/strongs-dict.json`, `public/kjv-strongs.json` | Strong's dictionaries, and the Strong's number of each KJV word (built by `scripts/build-strongs.mjs`) |
+| `src/bible/strongs.ts`, `src/components/StrongsPane.tsx` | Strong's Concordance: look-up, concordance, and the word card in the Bible |
 | `scripts/build-kjv.mjs` | Regenerates `public/kjv.json` from a scrollmapper-format `KJV.json` |
 | `src/bible/` | Book names/abbreviations, reference parsing, passage lookup, keyword search |
 | `src/db.ts` | Dexie (IndexedDB) schema for notes, highlights and bookmarks; backup import/export |
@@ -121,3 +123,20 @@ The same web code can be wrapped for the stores without rewriting: **Capacitor**
 ## Scripture text
 
 King James Version (1769 Oxford edition). It is public domain in the United States; in the UK the KJV is under Crown patent. The text comes from [scrollmapper/bible_databases](https://github.com/scrollmapper/bible_databases).
+
+## Strong's Concordance
+
+The **Strongs** tab (next to Bible) looks up Hebrew and Greek words by Strong's number, English word or
+transliteration, shows Strong's entry and every KJV verse that translates the word (filtered by English rendering).
+Right-click a word in the Bible (touch and hold on a phone or iPad) to see its entry.
+
+- Strong's numbers for each KJV word: eBible.org [eng-kjv2006](https://ebible.org/details.php?id=eng-kjv2006)
+  (KJV 1769 with Strong's numbers, from CrossWire and The Bible Foundation), public domain.
+- Dictionaries: James Strong's *Hebrew and Chaldee Dictionary* and *Greek Dictionary* (1890, public domain), in the
+  JSON edition by [Open Scriptures](https://github.com/openscriptures/strongs), licensed
+  [CC BY-SA](https://creativecommons.org/licenses/by-sa/4.0/). `public/strongs-dict.json` is derived from it and is
+  shared under the same license.
+
+To rebuild the data: download and unzip `https://ebible.org/Scriptures/eng-kjv2006_usfm.zip`, download
+`greek/strongs-greek-dictionary.js` and `hebrew/strongs-hebrew-dictionary.js` from Open Scriptures, then run
+`npm run build:strongs -- <usfm folder> <greek.js> <hebrew.js>`.

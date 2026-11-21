@@ -10,7 +10,8 @@ export default defineConfig({
       registerType: 'prompt',
       includeAssets: ['icon.svg'],
       workbox: {
-        // The KJV text (~4.5 MB) is precached so the Bible works fully offline, and the PDF reader (for
+        // The KJV text (~4.5 MB) is precached so the Bible works fully offline, and so is Strong's Concordance
+        // (strongs-dict.json and kjv-strongs.json, ~6.3 MB together). So is the PDF reader (for
         // importing books into the Library) so that works offline too. So is the Hymnal (hymnal.pdf, ~7.5 MB),
         // which is used in church where there may be no signal.
         globPatterns: ['**/*.{js,mjs,css,html,svg,png,json,woff2,pdf}'],

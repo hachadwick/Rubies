@@ -226,7 +226,13 @@ export function SettingsDialog({ opened, settings, onChange, onClose, toast }: P
 
         <Section title="About">
           <Text size="sm" c="dimmed">
-            Scripture text: King James Version (1769 Oxford edition), public domain in the United States.
+            Scripture text: King James Version (1769 Oxford edition), public domain in the United States. Strong’s
+            numbers for the KJV from eBible.org and CrossWire (public domain). Strong’s Hebrew and Greek dictionaries
+            (James Strong, 1890) in the edition by{' '}
+            <Anchor href="https://github.com/openscriptures/strongs" target="_blank" rel="noopener">
+              Open Scriptures
+            </Anchor>
+            , CC BY-SA.
           </Text>
           <Text size="sm">
             <Anchor component="button" type="button" onClick={() => setPrivacyOpen(true)}>

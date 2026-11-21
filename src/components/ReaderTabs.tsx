@@ -1,19 +1,20 @@
 import { UnstyledButton } from '@mantine/core';
-import { BookOpen, Library, Music } from 'lucide-react';
+import { BookA, BookOpen, Library, Music } from 'lucide-react';
 
-export type Reader = 'bible' | 'hymnal' | 'library';
+export type Reader = 'bible' | 'strongs' | 'hymnal' | 'library';
 
-/** The switch at the top of the reading pane between the Bible, the Hymnal and the Library. */
+export const READERS = [
+  ['bible', 'Bible', BookOpen],
+  ['strongs', 'Strongs', BookA],
+  ['hymnal', 'Hymnal', Music],
+  ['library', 'Library', Library],
+] as const;
+
+/** The switch at the top of the reading pane between the Bible, Strong's Concordance, the Hymnal and the Library. */
 export function ReaderTabs({ value, onChange }: { value: Reader; onChange: (r: Reader) => void }) {
   return (
     <div className="reader-tabs" role="tablist" aria-label="Read">
-      {(
-        [
-          ['bible', 'Bible', BookOpen],
-          ['hymnal', 'Hymnal', Music],
-          ['library', 'Library', Library],
-        ] as const
-      ).map(([key, label, Icon]) => (
+      {READERS.map(([key, label, Icon]) => (
         <UnstyledButton
           key={key}
           role="tab"

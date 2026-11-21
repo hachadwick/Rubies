@@ -38,6 +38,8 @@ import { copyText, noteTitle } from '../util';
 import { BookPicker } from './BookPicker';
 import { ListenButton, PlayerBar, useFollowReading, useStopOnUnmount } from './ReadAloud';
 import { startReading, stopReading, useReading } from '../speech';
+import { loadStrongs, strongsReady, tagAt } from '../bible/strongs';
+import { StrongsWordCard, type WordLookup } from './StrongsPane';
 
 export interface BibleLocation {
   book: number;
@@ -59,7 +61,26 @@ interface Props {
   toast: (msg: string) => void;
   /** The Bible / Library switch, shown at the top of the pane. */
   tabs?: React.ReactNode;
+  /** Opens a Strong's number in the Strongs tab. */
+  onOpenStrongs?: (num: string) => void;
 }
+
+/** Where in a verse's text the point (x, y) falls, or -1 if it isn't on the text itself. */
+function textOffsetAt(x: number, y: number, verseEl: HTMLElement, text: string): number {
+  const doc = document as Document & {
+    caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null;
+  };
+  const pos = doc.caretPositionFromPoint?.(x, y);
+  const range = pos ? null : document.caretRangeFromPoint?.(x, y);
+  const node = pos?.offsetNode ?? range?.startContainer;
+  const offset = pos?.offset ?? range?.startOffset ?? -1;
+  // The verse's words are one text node straight inside the paragraph (the verse number is in its own <sup>).
+  if (!node || node.nodeType !== Node.TEXT_NODE || node.parentNode !== verseEl || node.textContent !== text) return -1;
+  return offset;
+}
+
+/** How long a finger must rest on a word to look it up (a touch screen's right-click). */
+const HOLD_MS = 550;
 
 export const HIGHLIGHT_COLORS: HighlightColor[] = ['yellow', 'green', 'blue', 'pink', 'orange'];
 
@@ -93,9 +114,41 @@ export function passageText(refs: Ref[]): string {
 
 type Panel = { kind: 'search'; query: string; testament?: 'OT' | 'NT'; result: SearchResult } | { kind: 'saved' } | null;
 
-export function BiblePane({ loc, onNavigate, onInsert, onOpenNote, toast, tabs }: Props) {
+export function BiblePane({ loc, onNavigate, onInsert, onOpenNote, toast, tabs, onOpenStrongs }: Props) {
   const { book, chapter } = loc;
   const [picking, setPicking] = useState(false);
+
+  // Right-click a word (or touch and hold it) for its Strong's Concordance entry.
+  const [lookup, setLookup] = useState<WordLookup | null>(null);
+  const hold = useRef<{ timer: number; x: number; y: number } | null>(null);
+  /** Set after a hold opened a lookup, so the tap that ends it doesn't also select the verse. */
+  const heldOpen = useRef(false);
+  const lookUpWord = (x: number, y: number, el: HTMLElement, v: { verse: number; text: string }): boolean => {
+    const offset = textOffsetAt(x, y, el, v.text);
+    if (offset < 0) return false;
+    const show = () => {
+      const found = tagAt(book, chapter, v.verse, v.text, offset);
+      if (!found) return false;
+      setLookup({ x, y, word: found.word, nums: found.tag?.nums ?? [] });
+      return true;
+    };
+    if (strongsReady()) return show();
+    // First use: the concordance downloads, then the card fills in.
+    const word = v.text.slice(0, offset).match(/[\p{L}’']*$/u)?.[0] + (v.text.slice(offset).match(/^[\p{L}’']*/u)?.[0] ?? '');
+    if (!word.trim()) return false;
+    setLookup({ x, y, word, nums: null });
+    loadStrongs()
+      .then(show)
+      .catch(() => {
+        setLookup(null);
+        toast('Strong’s Concordance could not be loaded');
+      });
+    return true;
+  };
+  const cancelHold = () => {
+    if (hold.current) window.clearTimeout(hold.current.timer);
+    hold.current = null;
+  };
   const [query, setQuery] = useState('');
   const [panel, setPanel] = useState<Panel>(null);
   const [selected, setSelected] = useState<number[]>([]);
@@ -339,9 +392,35 @@ export function BiblePane({ loc, onNavigate, onInsert, onOpenNote, toast, tabs }
               ]
                 .filter(Boolean)
                 .join(' ')}
-              onClick={() =>
-                setSelected((s) => (s.includes(v.verse) ? s.filter((x) => x !== v.verse) : [...s, v.verse]))
-              }
+              onClick={() => {
+                if (heldOpen.current) {
+                  heldOpen.current = false;
+                  return;
+                }
+                setSelected((s) => (s.includes(v.verse) ? s.filter((x) => x !== v.verse) : [...s, v.verse]));
+              }}
+              onContextMenu={(e) => {
+                if (lookUpWord(e.clientX, e.clientY, e.currentTarget, v)) e.preventDefault();
+              }}
+              onPointerDown={(e) => {
+                if (e.pointerType !== 'touch') return;
+                cancelHold();
+                const el = e.currentTarget;
+                const { clientX: x, clientY: y } = e;
+                hold.current = {
+                  x,
+                  y,
+                  timer: window.setTimeout(() => {
+                    hold.current = null;
+                    if (lookUpWord(x, y, el, v)) heldOpen.current = true;
+                  }, HOLD_MS),
+                };
+              }}
+              onPointerMove={(e) => {
+                if (hold.current && Math.hypot(e.clientX - hold.current.x, e.clientY - hold.current.y) > 10) cancelHold();
+              }}
+              onPointerUp={cancelHold}
+              onPointerCancel={cancelHold}
             >
               <sup className="vnum">{v.verse}</sup>
               {v.text}
@@ -428,6 +507,7 @@ export function BiblePane({ loc, onNavigate, onInsert, onOpenNote, toast, tabs }
       )}
 
       {!panel && <PlayerBar owner="bible" title={`${bookById(book).name} ${chapter}`} />}
+      {lookup && <StrongsWordCard lookup={lookup} onClose={() => setLookup(null)} onOpen={(n) => onOpenStrongs?.(n)} />}
 
       <BookPicker opened={picking} current={book} onClose={() => setPicking(false)} onPick={(b, c) => (setPicking(false), go(b, c))} />
     </section>

@@ -1,14 +1,16 @@
 import { Button, Center, Loader, Stack, Text, ThemeIcon, UnstyledButton } from '@mantine/core';
 import { useMediaQuery } from '@mantine/hooks';
 import { notifications } from '@mantine/notifications';
-import { BellRing, BookOpen, Flame, Library, Music, NotebookPen, TriangleAlert } from 'lucide-react';
+import { BellRing, Flame, NotebookPen, TriangleAlert } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { loadBible } from './bible/kjv';
 import { AppBar } from './components/AppBar';
 import { BiblePane, type BibleLocation } from './components/BiblePane';
 import { HymnalPane } from './components/HymnalPane';
 import { LibraryPane } from './components/LibraryPane';
-import { ReaderTabs, type Reader } from './components/ReaderTabs';
+import { READERS, ReaderTabs, type Reader } from './components/ReaderTabs';
+import { StrongsPane } from './components/StrongsPane';
+import type { Ref } from './bible/reference';
 import type { Insertion } from './insertion';
 import { NoteEditor } from './components/NoteEditor';
 import { NotesList } from './components/NotesList';
@@ -27,7 +29,7 @@ const READER_KEY = 'rubies.reader';
 function readReader(): Reader {
   try {
     const r = localStorage.getItem(READER_KEY);
-    return r === 'library' || r === 'hymnal' ? r : 'bible';
+    return r === 'library' || r === 'hymnal' || r === 'strongs' ? r : 'bible';
   } catch {
     return 'bible';
   }
@@ -59,6 +61,8 @@ export default function App() {
   const [loc, setLoc] = useState<BibleLocation>(readLocation);
   const [showSettings, setShowSettings] = useState(false);
   const [reader, setReader] = useState<Reader>(readReader);
+  /** The Strong's entry to show, when one is opened from a word in the Bible. */
+  const [strongs, setStrongs] = useState<{ num: string; nonce: number } | null>(null);
   const inserter = useRef<((what: Insertion) => void) | null>(null);
   const [canInsert, setCanInsert] = useState(false);
   const { split, setSplit, style: splitStyle } = useSplit();
@@ -174,6 +178,17 @@ export default function App() {
     if (!wide) setTab('notes');
   };
   const readerTabs = <ReaderTabs value={reader} onChange={setReader} />;
+  /** Opens the Bible at a passage, from the Library or the Strongs concordance. */
+  const openRef = (r: Ref) => {
+    setReader('bible');
+    setLoc({
+      book: r.book,
+      chapter: r.chapter,
+      focus: r.verse ? [r.verse, r.endChapter && r.endChapter !== r.chapter ? 999 : (r.endVerse ?? r.verse)] : undefined,
+      nonce: Date.now(),
+    });
+  };
+  const readerName = READERS.find(([k]) => k === reader) ?? READERS[0];
 
   return (
     <div className={`app ${wide ? 'wide' : 'narrow'} show-${tab}`} style={wide ? splitStyle : undefined}>
@@ -186,22 +201,20 @@ export default function App() {
           onOpenNote={openNote}
           toast={toast}
           tabs={readerTabs}
+          onOpenStrongs={(num) => {
+            setStrongs({ num, nonce: Date.now() });
+            setReader('strongs');
+          }}
         />
+      ) : reader === 'strongs' ? (
+        <StrongsPane tabs={readerTabs} num={strongs?.num ?? null} nonce={strongs?.nonce} onOpenRef={openRef} />
       ) : reader === 'hymnal' ? (
         <HymnalPane tabs={readerTabs} />
       ) : (
         <LibraryPane
           tabs={readerTabs}
           onInsert={canInsert ? insert : undefined}
-          onOpenRef={(r) => {
-            setReader('bible');
-            setLoc({
-              book: r.book,
-              chapter: r.chapter,
-              focus: r.verse ? [r.verse, r.endChapter && r.endChapter !== r.chapter ? 999 : (r.endVerse ?? r.verse)] : undefined,
-              nonce: Date.now(),
-            });
-          }}
+          onOpenRef={openRef}
           toast={toast}
         />
       )}
@@ -227,11 +240,7 @@ export default function App() {
         <nav className="tabbar" aria-label="Sections">
           {(
             [
-              [
-                'bible',
-                reader === 'library' ? 'Library' : reader === 'hymnal' ? 'Hymnal' : 'Bible',
-                reader === 'library' ? Library : reader === 'hymnal' ? Music : BookOpen,
-              ],
+              ['bible', readerName[1], readerName[2]],
               ['notes', 'Notes', NotebookPen],
             ] as const
           ).map(([key, label, Icon]) => (

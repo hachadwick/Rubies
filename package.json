@@ -11,6 +11,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "build:bible": "node scripts/build-kjv.mjs",
+    "build:strongs": "node scripts/build-strongs.mjs",
     "desktop": "npm run build && electron .",
     "desktop:win": "npm run build && electron-builder --win",
     "desktop:mac": "npm run build && electron-builder --mac"
