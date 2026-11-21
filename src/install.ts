@@ -40,19 +40,36 @@ const write = (k: string, on: boolean) => {
   }
 };
 
+const APP_MODES = ['standalone', 'window-controls-overlay', 'minimal-ui', 'fullscreen'];
+
 /** Running as an installed app (home screen, dock, Start menu) rather than in a browser tab. */
 export const isStandalone = () =>
-  window.matchMedia?.('(display-mode: standalone)').matches ||
-  window.matchMedia?.('(display-mode: window-controls-overlay)').matches ||
+  APP_MODES.some((m) => window.matchMedia?.(`(display-mode: ${m})`).matches) ||
   (navigator as { standalone?: boolean }).standalone === true;
 
 /** The Electron desktop app is already installed. */
-const isDesktopApp = () => !!(window as { rubiesDesktop?: unknown }).rubiesDesktop || !location.protocol.startsWith('http');
+export const isDesktopApp = () => !!(window as { rubiesDesktop?: unknown }).rubiesDesktop || !location.protocol.startsWith('http');
+
+/** Running inside the installed app: the web app opened from its icon, or the desktop app. */
+export const isRunningAsApp = () => isStandalone() || isDesktopApp();
+
+let runningAsApp = false;
 
 /** Call once at start-up, before the browser fires its install event. */
 export function startInstall() {
-  installed = isStandalone() || isDesktopApp() || read(INSTALLED_KEY);
+  runningAsApp = isRunningAsApp();
+  installed = runningAsApp || read(INSTALLED_KEY);
   hidden = read(HIDE_KEY);
+  // Chrome and Edge can move this very tab into the new app window when it's installed: notice the switch.
+  for (const m of APP_MODES) {
+    window.matchMedia?.(`(display-mode: ${m})`).addEventListener?.('change', () => {
+      const now = isRunningAsApp();
+      if (now === runningAsApp) return;
+      runningAsApp = now;
+      if (now) installed = true;
+      notify();
+    });
+  }
   window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault(); // keep the browser's own mini-bar away; the Install button offers it instead
     deferred = e as InstallPromptEvent;
@@ -78,9 +95,11 @@ export interface InstallState {
   canPrompt: boolean;
   /** The person chose to hide the header button. */
   hidden: boolean;
+  /** This page is the installed app itself, not a browser tab. */
+  runningAsApp: boolean;
 }
 
-let snapshot: InstallState = { installed: false, canPrompt: false, hidden: false };
+let snapshot: InstallState = { installed: false, canPrompt: false, hidden: false, runningAsApp: false };
 let snapshotVersion = -1;
 
 export function useInstall(): InstallState {
@@ -91,7 +110,7 @@ export function useInstall(): InstallState {
     },
     () => {
       if (snapshotVersion !== version) {
-        snapshot = { installed, canPrompt: !!deferred, hidden };
+        snapshot = { installed, canPrompt: !!deferred, hidden, runningAsApp };
         snapshotVersion = version;
       }
       return snapshot;

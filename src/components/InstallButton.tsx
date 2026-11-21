@@ -175,11 +175,12 @@ function InstallHelp({ opened, onClose, inHeader }: { opened: boolean; onClose: 
  * otherwise shows steps for this device. `variant="header"` is a compact icon for the notes header, hidden once
  * installed or dismissed; `variant="settings"` is a full button for the Settings dialog.
  */
-export function InstallButton({ variant }: { variant: 'header' | 'settings' }) {
+export function InstallButton({ variant }: { variant: 'header' | 'settings' | 'gate' }) {
   const { installed, canPrompt, hidden } = useInstall();
   const [help, setHelp] = useState(false);
   const inHeader = variant === 'header';
-  if (installed || (inHeader && hidden)) return null;
+  // On the install page the button always shows: it's the only way in.
+  if (variant !== 'gate' && (installed || (inHeader && hidden))) return null;
 
   const install = async () => {
     if (canPrompt) await promptInstall();
@@ -188,7 +189,11 @@ export function InstallButton({ variant }: { variant: 'header' | 'settings' }) {
 
   return (
     <>
-      {inHeader ? (
+      {variant === 'gate' ? (
+        <Button size="xl" radius="xl" leftSection={<MonitorDown size={22} />} onClick={install} className="gate-install">
+          Install Rubies
+        </Button>
+      ) : inHeader ? (
         <Tooltip label="Install Rubies as an app">
           <ActionIcon onClick={install} aria-label="Install Rubies as an app" className="install-blink">
             <MonitorDown />

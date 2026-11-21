@@ -8,15 +8,17 @@ Rubies is an installable, offline-first web app (PWA). One codebase runs in Safa
 
 - **Side-by-side Bible and notes** on iPad landscape, laptops and desktops; Bible and Notes tabs on phones and iPad portrait.
 - **Quick look-ups.** Type a reference into the Bible search box (`John 3:16`, `jn 3:16-18`, `1 Cor 13`, `Ps 23`, `Gen 1:1-2:3`) to jump straight there, or type words for a keyword search. A trailing `*` matches word forms (`forgiv*`), `"double quotes"` match a phrase, and results can be filtered to the Old or New Testament.
-- **Tap verses** to highlight them in 5 colours, bookmark, copy, or **add them to the open note** as a formatted quotation.
-- **Sermon notes** with title, type (sermon, sermonette, Bible study or personal study), date, speaker and location. Speaker and location auto-complete and carry over from your last note.
-- **Rich text:** bold, italic, underline, highlight, headings, lists and quotes.
+- **Tap verses** to highlight them in 5 colours, bookmark, copy, or **add them to the open note** as a formatted quotation. Scripture added this way can't be edited (only deleted as a whole), isn't spell-checked, and never goes inside another quote.
+- **Sermon notes** with title, type (sermonette, sermon, Bible study or personal study), date, speaker and location. Each new note starts blank; speaker and location suggest names used before as you type. The notes list shows each message's speaker.
+- **Rich text:** bold, italic, underline, highlight, headings, lists, quotes, and paragraph indents (Tab / Shift+Tab or the toolbar buttons).
+- **Install required.** In a browser tab Rubies shows only an install page (with a short note on how data is stored and kept private); the app itself runs once installed. `npm run dev` skips this; add `?gate` to the address to see it.
+- **Privacy notice.** A blinking Privacy button in the top bar until the notice has been read and accepted.
 - **Verse ↔ note links.** Any reference written in a note (like "Rom 5:8") is detected automatically. Verses cited in your notes show a 📓 marker in the Bible, and tapping the verse lists the notes that cite it.
 - **Handwriting** (Write mode) with Apple Pencil pressure, pen colours and sizes, highlighter, eraser, and undo/redo on lined paper. After a pen is detected, fingers scroll instead of drawing (palm rejection); the ✋ button toggles this.
 - **Light and dark themes**, and adjustable Bible and note text sizes.
 - **Export & share** (the share button in a note): save as a **Word document** or **PDF** (formatting, Scripture quotes and handwriting included), or send it with the system **Share** sheet (iPad, iPhone, Android, Mac), by **Email**, or **Copy** it as text. In the desktop app, PDFs are saved straight to a file; in a browser, PDF opens the print dialog, where you choose Save as PDF.
 - **Sync with Google Drive.** Sign in with Google (Settings → Sync across devices) and notes, the prayer list, highlights and bookmarks stay the same on every device. They're kept in a hidden Rubies folder in the person's own Google Drive (the `drive.appdata` scope: Rubies can't see any other Drive files). Edits on two devices are merged note by note, newest wins, and deletions carry over.
-- **Backup and restore.** Notes are stored privately on each device (IndexedDB). Settings → Export backup saves a `.json` file, and importing it on another device merges the notes in.
+- **Backup and restore.** Notes are stored privately on each device (IndexedDB). Settings → Export backup saves a `.json` file holding everything (Library books included), and importing it on another device merges it in. Clearing the browser's cache doesn't touch notes, but clearing the site's stored data does, so without sync the notes list reminds you to save a backup every two weeks.
 
 ## Development
 

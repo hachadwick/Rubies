@@ -6,6 +6,7 @@ import { db } from '../db';
 import { todayIso } from '../prayer';
 import { FireFlame } from './FireFlame';
 import { InstallButton } from './InstallButton';
+import { PrivacyButton } from './Privacy';
 import { SyncButton } from './SyncControls';
 import { UpdateButton } from './UpdateButton';
 
@@ -55,6 +56,7 @@ export function AppBar({ onSettings, onPrayers }: Props) {
       <Text fw={700} size="lg">
         Rubies
       </Text>
+      <PrivacyButton />
       <div className="spacer" />
       <Tooltip label={dueCount ? `Prayer list · ${dueCount} to follow up` : 'Prayer list'}>
         <Indicator label={dueCount} size={18} color="red" disabled={!dueCount} offset={6}>

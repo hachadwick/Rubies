@@ -13,9 +13,11 @@ import {
   UnstyledButton,
 } from '@mantine/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Gem, History, NotebookPen, Plus, Search } from 'lucide-react';
+import { Download, Gem, History, NotebookPen, Plus, Search, ShieldCheck } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { db, hasSpeaker, kindLabel, newNote, NOTE_KINDS, type Note, type NoteKind } from '../db';
+import { saveBackup } from '../backup';
+import { db, hasSpeaker, kindLabel, lastBackupAt, newNote, NOTE_KINDS, type Note, type NoteKind } from '../db';
+import { useSyncState } from '../sync/sync';
 import { todayIso } from '../prayer';
 import { intervalLabel, isStale, reviewedAt, timeAgo } from '../review';
 import { formatDate, noteTitle } from '../util';
@@ -30,6 +32,8 @@ interface Props {
 type KindFilter = 'all' | NoteKind;
 const KIND_KEY = 'rubies.notesKind';
 const SNOOZE_KEY = 'rubies.reviewSnoozedOn';
+const BACKUP_SNOOZE_KEY = 'rubies.backupSnoozedUntil';
+const DAY = 24 * 60 * 60 * 1000;
 
 function readStored<T extends string>(key: string, allowed: readonly string[], fallback: T): T {
   try {
@@ -99,8 +103,8 @@ export function NotesList({ onOpen, reviewEveryDays }: Props) {
       return terms.every((t) => hay.includes(t));
     });
     if (reviewOnly) return filtered.length ? ([['Notes to review', filtered]] as [string, Note[]][]) : [];
-    // By date: a section per month, newest first. By type: a section per type, in the usual order (Sermon,
-    // Sermonette, Bible Study, Personal Study), newest first within each.
+    // By date: a section per month, newest first. By type: a section per type, in the usual order (Sermonette,
+    // Sermon, Bible Study, Personal Study), newest first within each.
     const map = new Map<string, Note[]>();
     if (sortBy === 'type') for (const k of NOTE_KINDS) map.set(k.label, []);
     for (const n of filtered) {
@@ -112,15 +116,25 @@ export function NotesList({ onOpen, reviewEveryDays }: Props) {
 
   const showReviewPrompt = stale.length > 0 && !reviewOnly && !q.trim() && snoozedOn !== todayIso();
 
-  const create = async () => {
-    const n = newNote();
-    // Pre-fill church/speaker from the most recent message note — usually the same place each week. (Personal
-    // study notes have neither, so they're skipped.)
-    const last = notes?.find((x) => hasSpeaker(x.kind));
-    if (last) {
-      n.church = last.church;
-      n.speaker = last.speaker;
+  // Notes that are only on this device would be lost if the browser's storage for Rubies were cleared. Without sync,
+  // suggest a backup when there hasn't been one for two weeks ("Not now" waits a week).
+  const sync = useSyncState();
+  const [backupSnoozedUntil, setBackupSnoozedUntil] = useState(() => {
+    try {
+      return Number(localStorage.getItem(BACKUP_SNOOZE_KEY)) || 0;
+    } catch {
+      return 0;
     }
+  });
+  const [backedUpAt, setBackedUpAt] = useState(lastBackupAt);
+  const now = Date.now();
+  const showBackupPrompt =
+    !!notes?.length && sync.status === 'off' && now - backedUpAt > 14 * DAY && now > backupSnoozedUntil && !reviewOnly && !q.trim();
+
+  const create = async () => {
+    // Every new note starts blank (nothing carried over from the last one); the speaker and location boxes still
+    // suggest names used before as you type.
+    const n = newNote();
     await db.notes.add(n);
     onOpen(n.id);
   };
@@ -179,6 +193,47 @@ export function NotesList({ onOpen, reviewEveryDays }: Props) {
               Notes are saved on this device. To have them on your other devices too, sign in with Google in Settings.
             </Text>
           </Stack>
+        )}
+        {showBackupPrompt && (
+          <div className="review-prompt backup-prompt" role="region" aria-label="Keep a copy of your notes">
+            <Group gap="xs" wrap="nowrap" align="flex-start">
+              <ThemeIcon variant="light" color="blue" radius="xl" size="lg" style={{ flex: 'none' }}>
+                <ShieldCheck size={18} />
+              </ThemeIcon>
+              <div style={{ minWidth: 0 }}>
+                <Text fw={700}>Keep a copy of your notes</Text>
+                <Text size="sm" c="dimmed">
+                  {backedUpAt ? `Your last backup was ${timeAgo(backedUpAt)}.` : 'Your notes are only on this device.'} If
+                  this browser’s storage for Rubies is ever cleared, they’d be erased with it. Save a backup, or turn on
+                  Google sync in Settings.
+                </Text>
+              </div>
+            </Group>
+            <Group gap="xs" mt="sm" justify="flex-end">
+              <Button
+                size="compact-sm"
+                variant="subtle"
+                color="gray"
+                onClick={() => {
+                  const until = Date.now() + 7 * DAY;
+                  setBackupSnoozedUntil(until);
+                  store(BACKUP_SNOOZE_KEY, String(until));
+                }}
+              >
+                Not now
+              </Button>
+              <Button
+                size="compact-sm"
+                leftSection={<Download size={14} />}
+                onClick={async () => {
+                  await saveBackup();
+                  setBackedUpAt(lastBackupAt());
+                }}
+              >
+                Save a backup
+              </Button>
+            </Group>
+          </div>
         )}
         {showReviewPrompt && (
           <div className="review-prompt" role="region" aria-label="Notes to review">
@@ -278,9 +333,17 @@ export function NotesList({ onOpen, reviewEveryDays }: Props) {
                       {kindLabel(n.kind)}
                     </Badge>
                   </Group>
-                  {/* Just the date and when it was last reviewed: no speaker, location, passage or preview of the text. */}
+                  {/* The date, the speaker (for messages) and when it was last reviewed. */}
                   <Text size="sm" c="dimmed">
                     {formatDate(n.date)}
+                    {hasSpeaker(n.kind) && n.speaker.trim() && (
+                      <>
+                        {' · '}
+                        <Text span inherit fw={600} c="var(--mantine-color-text)">
+                          {n.speaker.trim()}
+                        </Text>
+                      </>
+                    )}
                     {' · '}
                     <Text span inherit c={staleIds.has(n.id) ? 'orange' : undefined} fw={staleIds.has(n.id) ? 600 : undefined}>
                       {n.lastReviewedAt ? `Last reviewed ${timeAgo(n.lastReviewedAt)}` : 'Not reviewed yet'}

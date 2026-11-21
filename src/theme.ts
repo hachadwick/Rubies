@@ -60,9 +60,29 @@ export const theme = createTheme({
 const DEEP_RUBY = '#460f20';
 const DEEP_RUBY_HOVER = '#5c1529';
 const PALE_PINK = '#fdeef2';
+/**
+ * Light mode is a lighter version of dark mode, soft greys rather than bright white: the panes are a light grey,
+ * cards, boxes and dialogs a shade lighter, and quotes and hovers a shade darker.
+ */
+export const LIGHT = {
+  page: '#e6e4e1',
+  surface: '#efedea',
+  surfaceHover: '#e4e1dd',
+  soft: '#dcd9d5',
+  border: '#cbc7c1',
+};
 export const cssVariablesResolver: CSSVariablesResolver = () => ({
   variables: {},
-  light: { '--rubies-on-filled': '#fff' },
+  light: {
+    '--rubies-on-filled': '#fff',
+    '--mantine-color-body': LIGHT.surface,
+    '--mantine-color-default': LIGHT.surface,
+    '--mantine-color-default-hover': LIGHT.surfaceHover,
+    '--mantine-color-default-border': LIGHT.border,
+    '--mantine-color-gray-0': '#e2dfdb',
+    '--mantine-color-gray-1': '#dad7d2',
+    '--mantine-color-gray-2': '#cfccc7',
+  },
   dark: {
     '--rubies-on-filled': PALE_PINK,
     '--mantine-primary-color-filled': DEEP_RUBY,

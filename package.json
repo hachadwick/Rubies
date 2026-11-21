@@ -92,5 +92,8 @@
       "category": "public.app-category.productivity",
       "icon": "build/icon.png"
     }
+  },
+  "allowScripts": {
+    "electron-winstaller@5.4.0": true
   }
 }

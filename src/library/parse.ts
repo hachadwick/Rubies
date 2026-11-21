@@ -34,10 +34,24 @@ export interface RawPage {
   label: string;
 }
 
-/** A paragraph: its sentences, and the page it starts on. Headings are a single "sentence". */
+/**
+ * Where a paragraph carries on onto a new page: `s` is the sentence the new page starts in, `pg` that page, and
+ * `mid` is set when the page turns partway through that sentence (rather than at its start).
+ */
+export interface PageBreak {
+  s: number;
+  pg: string;
+  mid?: 1;
+}
+
+/**
+ * A paragraph: its sentences, the page it starts on, and where it runs onto later pages (books imported before
+ * this was recorded have no `pb`). Headings are a single "sentence".
+ */
 export interface Para {
   s: string[];
   pg: string;
+  pb?: PageBreak[];
   h?: 1;
 }
 
@@ -185,6 +199,9 @@ function stripMargins(pages: Line[][], raw: RawPage[], body: number): Line[][] {
   for (const lines of pages) for (const k of new Set(lines.filter(inBand).map(keyOf))) counts.set(k, (counts.get(k) ?? 0) + 1);
   return pages.map((lines) =>
     lines.filter((l, i) => {
+      // A page number on its own as the first or last line of a page is never part of the text, wherever it sits
+      // (left in, it lands in the middle of a sentence that runs onto the next page).
+      if ((i === 0 || i === lines.length - 1) && /^\s*(\d{1,4}|[ivxlc]{1,7})\s*$/i.test(l.text)) return false;
       if (!inBand(l)) return true;
       if (/^[\divxlc\s.|·•–—-]*$/i.test(l.text) || (counts.get(keyOf(l)) ?? 0) >= 3) return false;
       const gaps = [lines[i - 1], lines[i + 1]].filter((o): o is Line => !!o && o.y !== l.y).map((o) => Math.abs(o.y - l.y));
@@ -195,23 +212,34 @@ function stripMargins(pages: Line[][], raw: RawPage[], body: number): Line[][] {
 
 /** Joins the lines of a paragraph, undoing hyphenation at line ends. */
 export function joinLines(lines: string[]): string {
+  return joinLinesAt(lines).text;
+}
+
+/** The same, also saying where in the joined text each line starts. */
+function joinLinesAt(lines: string[]): { text: string; starts: number[] } {
   let out = '';
+  const starts: number[] = [];
   for (const raw of lines) {
     const line = raw.trim();
     if (!out) {
+      starts.push(0);
       out = line;
       continue;
     }
     const m = /([\p{L}]+)-$/u.exec(out);
     if (m && /^\p{Ll}/u.test(line) && !/^(self|well|non|ex|all|half|cross|so|co|anti|pre|post|re|God|Spirit)$/i.test(m[1])) {
-      out = out.slice(0, -1) + line;
+      out = out.slice(0, -1);
+      starts.push(out.length);
+      out += line;
     } else if (/[\p{L}]-$/u.test(out) || /[—–]$/.test(out) || /^[—–]/.test(line)) {
+      starts.push(out.length);
       out += line;
     } else {
+      starts.push(out.length + 1);
       out += ' ' + line;
     }
   }
-  return out;
+  return { text: out, starts };
 }
 
 const ABBREV =
@@ -321,7 +349,25 @@ function headingTitle(b: Block): string {
 function toPara(b: Block, labels: string[]): Para {
   const pg = labels[b.lines[0].page];
   if (b.heading) return { s: headingParts(b), pg, h: 1 };
-  return { s: splitSentences(joinLines(b.lines.map((l) => l.text))), pg };
+  const { text, starts } = joinLinesAt(b.lines.map((l) => l.text));
+  const s = splitSentences(text);
+  // Where the paragraph runs onto another page, so a quote from it can name every page it's on.
+  const pb: PageBreak[] = [];
+  const sentenceStarts: number[] = [];
+  let cursor = 0;
+  for (const sentence of s) {
+    const at = text.indexOf(sentence, cursor);
+    sentenceStarts.push(at < 0 ? cursor : at);
+    cursor = at < 0 ? cursor : at + sentence.length;
+  }
+  for (let i = 1; i < b.lines.length; i++) {
+    if (b.lines[i].page === b.lines[i - 1].page) continue;
+    const off = starts[i];
+    let si = 0;
+    while (si + 1 < sentenceStarts.length && sentenceStarts[si + 1] <= off) si++;
+    pb.push({ s: si, pg: labels[b.lines[i].page], ...(off > sentenceStarts[si] ? { mid: 1 as const } : {}) });
+  }
+  return pb.length ? { s, pg, pb } : { s, pg };
 }
 
 export function cleanFileName(name: string): string {

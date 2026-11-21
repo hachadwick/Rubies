@@ -18,8 +18,8 @@ export interface InkStroke {
 export type NoteKind = 'sermon' | 'sermonette' | 'bible-study' | 'personal-study';
 
 export const NOTE_KINDS: { value: NoteKind; label: string }[] = [
-  { value: 'sermon', label: 'Sermon' },
   { value: 'sermonette', label: 'Sermonette' },
+  { value: 'sermon', label: 'Sermon' },
   { value: 'bible-study', label: 'Bible Study' },
   { value: 'personal-study', label: 'Personal Study' },
 ];
@@ -125,8 +125,11 @@ export interface LibrarySection {
   bookId: string;
   index: number;
   title: string;
-  /** Paragraphs of sentences; `pg` is the printed page each starts on ('' if unknown), `h` marks headings. */
-  paras: { s: string[]; pg: string; h?: 1 }[];
+  /**
+   * Paragraphs of sentences; `pg` is the printed page each starts on ('' if unknown), `pb` where it runs onto later
+   * pages (see PageBreak in library/parse.ts), `h` marks headings.
+   */
+  paras: { s: string[]; pg: string; pb?: { s: number; pg: string; mid?: 1 }[]; h?: 1 }[];
 }
 
 /** The tables that are backed up and synced. */
@@ -257,28 +260,68 @@ export interface Backup {
   prayers?: Prayer[];
   /** Deletions, in the cloud sync file (not in exported backups). */
   tombstones?: Tombstone[];
-  /** The Library's books (without their text), in the cloud sync file (not in exported backups). */
+  /** The Library's books: in the cloud sync file (without their text) and in exported backups. */
   libraryBooks?: LibraryBook[];
-  /** Highlights and bookmarks in Library books, in the cloud sync file (not in exported backups). */
+  /** The text of the Library's books, in exported backups (older backups have none). */
+  librarySections?: LibrarySection[];
+  /** Highlights and bookmarks in Library books, in the cloud sync file and in exported backups. */
   libraryHighlights?: Highlight[];
   libraryBookmarks?: Bookmark[];
 }
 
+/**
+ * Everything on this device, for a backup file: notes, prayer list, highlights, bookmarks, and the Library's books
+ * with their text, so a backup can bring all of it back if the browser's storage is ever cleared.
+ */
 export async function exportBackup(): Promise<Backup> {
-  const [notes, highlights, bookmarks, prayers] = await Promise.all([
+  const [notes, highlights, bookmarks, prayers, libraryBooks, librarySections, libraryHighlights, libraryBookmarks] = await Promise.all([
     db.notes.toArray(),
     db.highlights.toArray(),
     db.bookmarks.toArray(),
     db.prayers.toArray(),
+    db.libraryBooks.toArray(),
+    db.librarySections.toArray(),
+    db.libraryHighlights.toArray(),
+    db.libraryBookmarks.toArray(),
   ]);
-  return { app: 'rubies', version: 1, exportedAt: new Date().toISOString(), notes, highlights, bookmarks, prayers };
+  // A book's Google Drive file belongs to the account that uploaded it; the restored copy uploads its own.
+  const books = libraryBooks.map(({ fileId: _fileId, ...b }) => b);
+  return {
+    app: 'rubies',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    notes,
+    highlights,
+    bookmarks,
+    prayers,
+    libraryBooks: books,
+    librarySections,
+    libraryHighlights,
+    libraryBookmarks,
+  };
 }
 
 /** Merges a backup into this device. Newer copies of the same note win. */
-export async function importBackup(backup: Backup): Promise<{ notes: number; highlights: number; bookmarks: number; prayers: number }> {
+export async function importBackup(
+  backup: Backup,
+): Promise<{ notes: number; highlights: number; bookmarks: number; prayers: number; books: number }> {
   if (backup?.app !== 'rubies' || !Array.isArray(backup.notes)) throw new Error('This is not a Rubies backup file.');
   let notes = 0;
   let prayers = 0;
+  let books = 0;
+  // Library books come back only with their text (a backup made before books were included has none).
+  const withText = new Set((backup.librarySections ?? []).map((s) => s.bookId));
+  const libraryBooks = (backup.libraryBooks ?? []).filter((b) => withText.has(b.id));
+  await db.transaction('rw', [db.libraryBooks, db.librarySections, db.libraryHighlights, db.libraryBookmarks], async () => {
+    for (const b of libraryBooks) {
+      if (await db.libraryBooks.get(b.id)) continue;
+      await db.libraryBooks.add(b);
+      await db.librarySections.bulkPut((backup.librarySections ?? []).filter((s) => s.bookId === b.id));
+      books++;
+    }
+    await db.libraryHighlights.bulkPut(backup.libraryHighlights ?? []);
+    await db.libraryBookmarks.bulkPut(backup.libraryBookmarks ?? []);
+  });
   await db.transaction('rw', [db.notes, db.highlights, db.bookmarks, db.prayers], async () => {
     for (const p of backup.prayers ?? []) {
       const existing = await db.prayers.get(p.id);
@@ -303,6 +346,26 @@ export async function importBackup(backup: Backup): Promise<{ notes: number; hig
     ...(backup.prayers ?? []).map((p) => `prayers:${p.id}`),
     ...(backup.highlights ?? []).map((h) => `highlights:${h.key}`),
     ...(backup.bookmarks ?? []).map((b) => `bookmarks:${b.key}`),
+    ...libraryBooks.map((b) => `libraryBooks:${b.id}`),
+    ...(backup.libraryHighlights ?? []).map((h) => `libraryHighlights:${h.key}`),
+    ...(backup.libraryBookmarks ?? []).map((b) => `libraryBookmarks:${b.key}`),
   ]);
-  return { notes, highlights: backup.highlights?.length ?? 0, bookmarks: backup.bookmarks?.length ?? 0, prayers };
+  return { notes, highlights: backup.highlights?.length ?? 0, bookmarks: backup.bookmarks?.length ?? 0, prayers, books };
+}
+
+/** When a backup file was last saved on this device (ms), or 0. */
+export const LAST_BACKUP_KEY = 'rubies.lastBackupAt';
+export function lastBackupAt(): number {
+  try {
+    return Number(localStorage.getItem(LAST_BACKUP_KEY)) || 0;
+  } catch {
+    return 0;
+  }
+}
+export function markBackedUp() {
+  try {
+    localStorage.setItem(LAST_BACKUP_KEY, String(Date.now()));
+  } catch {
+    /* not remembered */
+  }
 }

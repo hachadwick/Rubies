@@ -16,13 +16,14 @@ import {
 } from '@mantine/core';
 import { Download, FolderArchive, Monitor, Moon, Sun, Upload } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { db, exportBackup, importBackup } from '../db';
+import { saveBackup } from '../backup';
+import { db, importBackup } from '../db';
+import { PRIVACY_URL, PrivacyDialog } from './Privacy';
 import { exportNotesZip } from '../exporting';
 import { useInstall } from '../install';
 import { REVIEW_CHOICES } from '../review';
 import type { Settings } from '../settings';
 import { SERIF } from '../theme';
-import { saveFile } from '../util';
 import { InstallButton } from './InstallButton';
 import { SyncSettings } from './SyncControls';
 
@@ -61,10 +62,13 @@ export function SettingsDialog({ opened, settings, onChange, onClose, toast }: P
     if (opened) navigator.storage?.persisted?.().then(setPersisted).catch(() => setPersisted(null));
   }, [opened]);
 
+  const [privacyOpen, setPrivacyOpen] = useState(false);
   const doExport = async () => {
-    const backup = await exportBackup();
-    const stamp = new Date().toISOString().slice(0, 10);
-    await saveFile(`rubies-backup-${stamp}.json`, JSON.stringify(backup), 'application/json');
+    try {
+      await saveBackup();
+    } catch (err) {
+      toast(`Backup failed: ${(err as Error).message}`);
+    }
   };
 
   /** Every note as its own Word file or PDF, in one zip (the same as in a note's export menu). */
@@ -89,7 +93,9 @@ export function SettingsDialog({ opened, settings, onChange, onClose, toast }: P
     if (!f) return;
     try {
       const r = await importBackup(JSON.parse(await f.text()));
-      toast(`Imported ${r.notes} note(s), ${r.highlights} highlight(s), ${r.bookmarks} bookmark(s)`);
+      toast(
+        `Imported ${r.notes} note(s), ${r.highlights} highlight(s), ${r.bookmarks} bookmark(s)${r.books ? `, ${r.books} Library book(s)` : ''}`,
+      );
       onClose();
     } catch (err) {
       alert(`Could not import: ${(err as Error).message}`);
@@ -158,9 +164,11 @@ export function SettingsDialog({ opened, settings, onChange, onClose, toast }: P
 
         <Section title="Your data">
           <Text size="sm" c="dimmed">
-            Notes, highlights and bookmarks are stored on this device
-            {persisted === true ? ' (protected from automatic clean-up)' : ''}. Export a backup to keep a copy of your
-            own, or to move them to a device that isn’t signed in.
+            Notes, highlights, bookmarks and Library books are stored on this device
+            {persisted === true ? ' (protected from automatic clean-up)' : ''}. Clearing the browser’s cache leaves them
+            alone, but clearing this site’s <i>stored data</i> (or uninstalling the app) erases them, so keep a copy off
+            the device: turn on sync above, or export a backup now and then. A backup holds everything, Library books
+            included, and importing it brings it all back.
           </Text>
           <Group grow>
             <Button variant="light" leftSection={<Download size={18} />} onClick={doExport}>
@@ -221,10 +229,15 @@ export function SettingsDialog({ opened, settings, onChange, onClose, toast }: P
             Scripture text: King James Version (1769 Oxford edition), public domain in the United States.
           </Text>
           <Text size="sm">
-            <Anchor href="https://hachadwick.github.io/Rubies/privacy.html" target="_blank" rel="noopener">
-              Privacy policy
+            <Anchor component="button" type="button" onClick={() => setPrivacyOpen(true)}>
+              Your privacy
+            </Anchor>
+            {' · '}
+            <Anchor href={PRIVACY_URL} target="_blank" rel="noopener">
+              Full privacy policy
             </Anchor>
           </Text>
+          <PrivacyDialog opened={privacyOpen} onClose={() => setPrivacyOpen(false)} />
         </Section>
       </Stack>
     </Modal>

@@ -43,6 +43,7 @@ import type { Ref } from '../bible/reference';
 import { db, parseSentenceKey, sentenceKey, type HighlightColor, type LibraryBook } from '../db';
 import type { Insertion } from '../insertion';
 import { citation, deleteBook, importPdf, normalize } from '../library/library';
+import { pickQuote } from '../library/pick';
 import { sectionRefs, type FoundRef } from '../library/refs';
 import { HIGHLIGHT_COLORS } from './BiblePane';
 import { ListenButton, PlayerBar, useFollowReading, useStopOnUnmount } from './ReadAloud';
@@ -520,28 +521,12 @@ function Reader({
     setSearch({ query: q, hits, total });
   };
 
-  // The selection in reading order, grouped into paragraphs (a gap within a paragraph shows as "…").
-  const picked = useMemo(() => {
-    if (!section) return { paragraphs: [] as string[], pages: [] as string[] };
-    const keys = new Set(selected);
-    const paragraphs: string[] = [];
-    const pages: string[] = [];
-    section.paras.forEach((p, pi) => {
-      const parts: string[] = [];
-      let last = -2;
-      p.s.forEach((s, si) => {
-        if (!keys.has(`${pi}:${si}`)) return;
-        if (parts.length && si !== last + 1) parts.push('…');
-        parts.push(s);
-        last = si;
-      });
-      if (parts.length) {
-        paragraphs.push(parts.join(' '));
-        pages.push(p.pg);
-      }
-    });
-    return { paragraphs, pages };
-  }, [section, selected]);
+  // The selection in reading order, grouped into paragraphs (a gap within a paragraph shows as "…"), with every
+  // page it's printed on. A sentence carried onto the next page stays whole (see pick.ts).
+  const picked = useMemo(
+    () => (section ? pickQuote(section.paras, new Set(selected)) : { paragraphs: [] as string[], pages: [] as string[] }),
+    [section, selected],
+  );
 
   const cite = citation(book, picked.pages, book.sections[index]?.title);
   const toggle = (key: string) => setSelected((s) => (s.includes(key) ? s.filter((k) => k !== key) : [...s, key]));

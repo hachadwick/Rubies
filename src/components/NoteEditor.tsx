@@ -18,7 +18,8 @@ import { RichTextEditor } from '@mantine/tiptap';
 import Highlight from '@tiptap/extension-highlight';
 import { useEditor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
-import { ArrowLeft, CalendarCheck, Check, ChevronDown, ChevronUp, History, Copy, FileDown, FileText, FolderArchive, Loader2, Mail, PenLine, Share, Share2, Trash2, Type } from 'lucide-react';
+import { ArrowLeft, CalendarCheck, Check, ChevronDown, ChevronUp, History, Copy, FileDown, FileText, FolderArchive, IndentDecrease, IndentIncrease, Loader2, Mail, PenLine, Share, Share2, Trash2, Type } from 'lucide-react';
+import { Indent } from '../indent';
 import { canShare, copyNote, emailNote, exportNotesZip, exportPdf, exportWord, shareNote } from '../exporting';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getPassage, refKeys } from '../bible/kjv';
@@ -91,7 +92,7 @@ function passageHtml(refs: Ref[]): string {
           .map((v) => (vs.length > 1 ? `<strong>${v.verse}</strong> ${escapeHtml(v.text)}` : escapeHtml(v.text)))
           .join(' ');
         // The passage, with its reference as the quote's name line: “…” — John 3:16 (KJV)
-        return `<blockquote><p>${body}</p><cite>${formatRef(r)} (KJV)</cite></blockquote>`;
+        return `<blockquote data-source="bible"><p>${body}</p><cite>${formatRef(r)} (KJV)</cite></blockquote>`;
       })
       .join('') + '<p></p>'
   );
@@ -204,7 +205,7 @@ function Editor_({ initial, onBack, registerInserter, toast, reviewEveryDays }: 
   }, [flush]);
 
   const editor = useEditor({
-    extensions: [StarterKit.configure({ blockquote: false }), Quote, QuoteCite, Highlight],
+    extensions: [StarterKit.configure({ blockquote: false }), Quote, QuoteCite, Highlight, Indent],
     content: initial.bodyHtml,
     editorProps: { attributes: { class: 'prose', 'aria-label': 'Sermon notes' } },
     onUpdate: ({ editor }) => patch({ bodyHtml: editor.getHTML(), bodyText: editor.getText({ blockSeparator: '\n' }) }),
@@ -213,17 +214,22 @@ function Editor_({ initial, onBack, registerInserter, toast, reviewEveryDays }: 
   const insert = useCallback(
     (what: Insertion) => {
       if (!editor) return;
-      if (what.kind === 'bible') {
-        if (!what.refs.length) return;
-        setMode('type');
-        editor.chain().focus().insertContent(passageHtml(what.refs)).run();
-        toast(`Added ${refsLabel(what.refs)} to note`);
-      } else {
-        if (!what.paragraphs.length) return;
-        setMode('type');
-        editor.chain().focus().insertContent(bookQuoteHtml(what.paragraphs, what.cite)).run();
-        toast(`Added quote from ${what.cite} to note`);
+      const html = what.kind === 'bible' ? (what.refs.length ? passageHtml(what.refs) : '') : what.paragraphs.length ? bookQuoteHtml(what.paragraphs, what.cite) : '';
+      if (!html) return;
+      setMode('type');
+      // A passage never goes inside another quote: with the cursor in one, it goes just after it (after the
+      // outermost one, if quotes are nested).
+      const { $from } = editor.state.selection;
+      let at: number | null = null;
+      for (let d = 1; d <= $from.depth; d++) {
+        if ($from.node(d).type.name === 'blockquote') {
+          at = $from.after(d);
+          break;
+        }
       }
+      const chain = editor.chain().focus();
+      (at === null ? chain.insertContent(html) : chain.insertContentAt(at, html)).scrollIntoView().run();
+      toast(what.kind === 'bible' ? `Added ${refsLabel(what.refs)} to note` : `Added quote from ${what.cite} to note`);
     },
     [editor, toast],
   );
@@ -418,6 +424,22 @@ function Editor_({ initial, onBack, registerInserter, toast, reviewEveryDays }: 
               <RichTextEditor.BulletList />
               <RichTextEditor.OrderedList />
               <RichTextEditor.Blockquote />
+            </RichTextEditor.ControlsGroup>
+            <RichTextEditor.ControlsGroup>
+              <RichTextEditor.Control
+                onClick={() => editor?.chain().focus().outdent().run()}
+                aria-label="Decrease indent"
+                title="Decrease indent (Shift+Tab)"
+              >
+                <IndentDecrease size={16} />
+              </RichTextEditor.Control>
+              <RichTextEditor.Control
+                onClick={() => editor?.chain().focus().indent().run()}
+                aria-label="Indent"
+                title="Indent (Tab)"
+              >
+                <IndentIncrease size={16} />
+              </RichTextEditor.Control>
             </RichTextEditor.ControlsGroup>
             <RichTextEditor.ControlsGroup>
               <RichTextEditor.Undo />

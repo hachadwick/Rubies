@@ -249,7 +249,14 @@ function block(w: Writer, node: Node, ctx: { quote: boolean; indent: number }) {
   const family: Family = ctx.quote ? 'serif' : 'sans';
   switch (node.tagName) {
     case 'P':
-      w.para(runsOf(node), { size: BODY, after: ctx.quote ? 0 : 7, quote: ctx.quote, indent: ctx.indent, family });
+      // Indented with Tab / the indent button: 24pt a step.
+      w.para(runsOf(node), {
+        size: BODY,
+        after: ctx.quote ? 0 : 7,
+        quote: ctx.quote,
+        indent: ctx.indent + 24 * (Number(node.dataset.indent) || 0),
+        family,
+      });
       return;
     case 'H1':
       w.para(runsOf(node, { bold: true }), { size: 18, before: 10, after: 4, indent: ctx.indent, quote: ctx.quote });

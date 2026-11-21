@@ -124,8 +124,13 @@ function blocks(node: Node, ctx: BlockCtx): Paragraph[] {
     return text ? [new Paragraph({ children: [new TextRun(text)], ...quoteStyle(ctx.quote) })] : [];
   }
   switch (node.tagName) {
-    case 'P':
-      return [new Paragraph({ children: inlineRuns(node), spacing: { after: 120 }, ...quoteStyle(ctx.quote) })];
+    case 'P': {
+      // Indented with Tab / the indent button: half an inch a step.
+      const steps = Number(node.dataset.indent) || 0;
+      const style = quoteStyle(ctx.quote);
+      const indent = steps ? { indent: { left: (style.indent?.left ? Number(style.indent.left) : 0) + 720 * steps } } : {};
+      return [new Paragraph({ children: inlineRuns(node), spacing: { after: 120 }, ...style, ...indent })];
+    }
     case 'H1':
     case 'H2':
     case 'H3':
