@@ -8,9 +8,11 @@ export interface Settings {
   noteFontSize: number;
   /** Suggest reviewing a note when it hasn't been reviewed in this many days; 0 = never. */
   reviewEveryDays: number;
+  /** Show the words of Jesus in red, as in a red-letter Bible. */
+  redLetter: boolean;
 }
 
-const DEFAULTS: Settings = { bibleFontSize: 19, noteFontSize: 17, reviewEveryDays: 90 };
+const DEFAULTS: Settings = { bibleFontSize: 19, noteFontSize: 17, reviewEveryDays: 90, redLetter: true };
 const KEY = 'rubies.settings';
 
 function read(): Settings {
@@ -33,6 +35,8 @@ export function useSettings() {
     const root = document.documentElement;
     root.style.setProperty('--bible-size', `${settings.bibleFontSize}px`);
     root.style.setProperty('--note-size', `${settings.noteFontSize}px`);
+    // Red letters are drawn only while this is set (see .wj in styles.css).
+    root.toggleAttribute('data-red-letter', settings.redLetter);
   }, [settings]);
 
   const update = useCallback((patch: Partial<Settings>) => setSettings((s) => ({ ...s, ...patch })), []);

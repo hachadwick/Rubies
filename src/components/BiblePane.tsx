@@ -31,7 +31,7 @@ import {
 } from 'lucide-react';
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { bookById } from '../bible/books';
-import { chapterCount, getChapter, getPassage, searchBible, type SearchResult } from '../bible/kjv';
+import { chapterCount, getChapter, getPassage, redLetterPieces, searchBible, type SearchResult } from '../bible/kjv';
 import { formatRef, parseKey, parseRefs, type Ref, verseKey } from '../bible/reference';
 import { db, type HighlightColor, type Note } from '../db';
 import { copyText, noteTitle } from '../util';
@@ -74,9 +74,14 @@ function textOffsetAt(x: number, y: number, verseEl: HTMLElement, text: string):
   const range = pos ? null : document.caretRangeFromPoint?.(x, y);
   const node = pos?.offsetNode ?? range?.startContainer;
   const offset = pos?.offset ?? range?.startOffset ?? -1;
-  // The verse's words are one text node straight inside the paragraph (the verse number is in its own <sup>).
-  if (!node || node.nodeType !== Node.TEXT_NODE || node.parentNode !== verseEl || node.textContent !== text) return -1;
-  return offset;
+  // The verse's words are in its .vtext span (the verse number is in its own <sup>), split into pieces where the
+  // words of Jesus are in red: count the text before the piece that was hit.
+  const words = verseEl.querySelector('.vtext');
+  if (!node || node.nodeType !== Node.TEXT_NODE || !words?.contains(node) || words.textContent !== text) return -1;
+  const walker = document.createTreeWalker(words, NodeFilter.SHOW_TEXT);
+  let before = 0;
+  for (let n = walker.nextNode(); n && n !== node; n = walker.nextNode()) before += n.textContent?.length ?? 0;
+  return before + offset;
 }
 
 /** How long a finger must rest on a word to look it up (a touch screen's right-click). */
@@ -423,7 +428,18 @@ export function BiblePane({ loc, onNavigate, onInsert, onOpenNote, toast, tabs, 
               onPointerCancel={cancelHold}
             >
               <sup className="vnum">{v.verse}</sup>
-              {v.text}
+              {/* The words of Jesus in red (see .wj in styles.css; Settings can turn it off). */}
+              <span className="vtext">
+                {redLetterPieces(v.key, v.text).map((p, i) =>
+                  p.red ? (
+                    <span key={i} className="wj">
+                      {p.text}
+                    </span>
+                  ) : (
+                    <Fragment key={i}>{p.text}</Fragment>
+                  ),
+                )}
+              </span>
               {bookmarks?.has(v.key) && <Bookmark className="vmark vmark-bookmark" size={20} fill="currentColor" aria-label="Bookmarked" />}
               {notes && <NotebookText className="vmark" size={14} aria-label={`Cited in ${notes.length} note(s)`} />}
             </p>

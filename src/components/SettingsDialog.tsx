@@ -9,6 +9,7 @@ import {
   Select,
   Slider,
   Stack,
+  Switch,
   Text,
   Title,
   useMantineColorScheme,
@@ -129,6 +130,13 @@ export function SettingsDialog({ opened, settings, onChange, onClose, toast }: P
           <Text style={{ fontFamily: SERIF, fontSize: 'var(--bible-size)', lineHeight: 1.6 }}>
             In the beginning was the Word, and the Word was with God.
           </Text>
+          <Switch
+            mt="sm"
+            label="Words of Jesus in red"
+            description="Like a red-letter Bible: what Jesus says is shown in red."
+            checked={settings.redLetter}
+            onChange={(e) => onChange({ redLetter: e.currentTarget.checked })}
+          />
           <Text size="sm" fw={500} mt="sm">
             Note text size
           </Text>

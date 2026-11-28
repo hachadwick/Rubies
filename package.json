@@ -12,6 +12,7 @@
     "test": "vitest run",
     "build:bible": "node scripts/build-kjv.mjs",
     "build:strongs": "node scripts/build-strongs.mjs",
+    "build:red-letter": "node scripts/build-red-letter.mjs",
     "desktop": "npm run build && electron .",
     "desktop:win": "npm run build && electron-builder --win",
     "desktop:mac": "npm run build && electron-builder --mac"

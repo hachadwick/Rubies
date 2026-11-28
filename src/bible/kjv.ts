@@ -5,15 +5,25 @@ import { type Ref, verseKey } from './reference';
 let books: string[][][] | null = null;
 let loading: Promise<void> | null = null;
 
+/** Where the words of Jesus are in each verse (red-letter.json, built by scripts/build-red-letter.mjs). */
+let redLetter: Record<string, [number, number][]> = {};
+
 export function loadBible(): Promise<void> {
   if (books) return Promise.resolve();
-  loading ??= fetch(`${import.meta.env.BASE_URL}kjv.json`)
-    .then((r) => {
+  // The red letters are a nicety: the Bible opens without them if they can't be loaded.
+  const red = fetch(`${import.meta.env.BASE_URL}red-letter.json`)
+    .then((r) => (r.ok ? r.json() : {}))
+    .catch(() => ({}));
+  loading ??= Promise.all([
+    fetch(`${import.meta.env.BASE_URL}kjv.json`).then((r) => {
       if (!r.ok) throw new Error(`Could not load the Bible text (${r.status})`);
       return r.json();
-    })
-    .then((json: { books: string[][][] }) => {
+    }),
+    red,
+  ])
+    .then(([json, r]: [{ books: string[][][] }, Record<string, [number, number][]>]) => {
       books = json.books;
+      redLetter = r;
     })
     .catch((err) => {
       loading = null;
@@ -23,8 +33,27 @@ export function loadBible(): Promise<void> {
 }
 
 /** For tests and non-browser use. */
-export function setBibleData(json: { books: string[][][] }) {
+export function setBibleData(json: { books: string[][][] }, red: Record<string, [number, number][]> = {}) {
   books = json.books;
+  redLetter = red;
+}
+
+/**
+ * A verse's text in pieces, each marked whether it's the words of Jesus (shown in red): "And said unto them…, " +
+ * "Take these things hence…". A verse with none is one piece.
+ */
+export function redLetterPieces(key: string, text: string): { text: string; red: boolean }[] {
+  const ranges = redLetter[key];
+  if (!ranges?.length) return [{ text, red: false }];
+  const out: { text: string; red: boolean }[] = [];
+  let at = 0;
+  for (const [start, end] of ranges) {
+    if (start > at) out.push({ text: text.slice(at, start), red: false });
+    out.push({ text: text.slice(start, end), red: true });
+    at = end;
+  }
+  if (at < text.length) out.push({ text: text.slice(at), red: false });
+  return out;
 }
 
 function data(): string[][][] {

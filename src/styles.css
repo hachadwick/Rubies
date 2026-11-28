@@ -1569,3 +1569,15 @@ h2 {
     padding-inline: 8px;
   }
 }
+
+/* Red letters: the words of Jesus in red, as in a red-letter Bible (see redLetterPieces in kjv.ts; Settings can turn
+   it off). A deep red on the light theme, a softer one on the dark. */
+:root {
+  --red-letter: #b3261e;
+}
+[data-mantine-color-scheme='dark'] {
+  --red-letter: #ff8a80;
+}
+[data-red-letter] .verses .wj {
+  color: var(--red-letter);
+}

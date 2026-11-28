@@ -8,6 +8,7 @@ Rubies is an installable, offline-first web app (PWA). One codebase runs in Safa
 
 - **Side-by-side Bible and notes** on iPad landscape, laptops and desktops; Bible and Notes tabs on phones and iPad portrait.
 - **Quick look-ups.** Type a reference into the Bible search box (`John 3:16`, `jn 3:16-18`, `1 Cor 13`, `Ps 23`, `Gen 1:1-2:3`) to jump straight there, or type words for a keyword search. A trailing `*` matches word forms (`forgiv*`), `"double quotes"` match a phrase, and results can be filtered to the Old or New Testament.
+- **Red letters.** The words of Jesus are shown in red, as in a red-letter Bible (Settings → Appearance can turn it off).
 - **Tap verses** to highlight them in 5 colours, bookmark, copy, or **add them to the open note** as a formatted quotation. Scripture added this way can't be edited (only deleted as a whole), isn't spell-checked, and never goes inside another quote.
 - **Sermon notes** with title, type (sermonette, sermon, Bible study or personal study), date, speaker and location. Each new note starts blank; speaker and location suggest names used before as you type. The notes list shows each message's speaker.
 - **Rich text:** bold, italic, underline, highlight, headings, lists, quotes, and paragraph indents (Tab / Shift+Tab or the toolbar buttons).
@@ -39,6 +40,7 @@ The UI is built with [Mantine](https://mantine.dev) components (theme in `src/th
 | Path | What |
 | --- | --- |
 | `public/kjv.json` | Compact KJV text: `books[book][chapter][verse]` |
+| `public/red-letter.json` | Where the words of Jesus are in each verse, for red letters (built by `scripts/build-red-letter.mjs` from eBible.org's KJV, public domain: `npm run build:red-letter -- <usfm folder>`) |
 | `public/strongs-dict.json`, `public/kjv-strongs.json` | Strong's dictionaries, and the Strong's number of each KJV word (built by `scripts/build-strongs.mjs`) |
 | `src/bible/strongs.ts`, `src/components/StrongsPane.tsx` | Strong's Concordance: look-up, concordance, and the word card in the Bible |
 | `scripts/build-kjv.mjs` | Regenerates `public/kjv.json` from a scrollmapper-format `KJV.json` |
