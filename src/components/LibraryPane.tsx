@@ -38,7 +38,7 @@ import {
   Search,
   Trash2,
 } from 'lucide-react';
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Ref } from '../bible/reference';
 import { db, parseSentenceKey, sentenceKey, type HighlightColor, type LibraryBook } from '../db';
 import type { Insertion } from '../insertion';
@@ -62,17 +62,49 @@ interface Place {
   focus?: [number, number];
   /** Put the focused sentence at the top of the pane (a bookmark or highlight) rather than in the middle. */
   top?: boolean;
+  /** Going back to where the reader had scrolled to: no flash, and `offset` px from the top of the pane. */
+  restore?: boolean;
+  offset?: number;
   nonce?: number;
 }
 
-function readPlace(): Place | null {
+/**
+ * What's remembered between visits: the book and section, and (once scrolled) the sentence at the top of the pane
+ * with how far it sits from the top. A sentence rather than a pixel count, so it holds when the pane is resized.
+ */
+interface SavedPlace {
+  bookId: string;
+  section: number;
+  at?: [number, number];
+  offset?: number;
+}
+
+function loadSaved(): SavedPlace | null {
   try {
     const p = JSON.parse(localStorage.getItem(LOC_KEY) ?? '');
-    if (typeof p?.bookId === 'string' && p.section >= 0) return { bookId: p.bookId, section: p.section };
+    if (typeof p?.bookId === 'string' && p.section >= 0) return p;
   } catch {
     /* none yet */
   }
   return null;
+}
+
+function storeSaved(p: SavedPlace | null) {
+  try {
+    if (p) localStorage.setItem(LOC_KEY, JSON.stringify(p));
+    else localStorage.removeItem(LOC_KEY);
+  } catch {
+    /* not remembered */
+  }
+}
+
+function readPlace(): Place | null {
+  const p = loadSaved();
+  if (!p) return null;
+  const at = Array.isArray(p.at) && p.at.length === 2 && p.at.every((n) => Number.isInteger(n) && n >= 0) ? p.at : undefined;
+  return at
+    ? { bookId: p.bookId, section: p.section, focus: at, top: true, restore: true, offset: Number(p.offset) || 0 }
+    : { bookId: p.bookId, section: p.section };
 }
 
 interface Props {
@@ -97,12 +129,10 @@ export function LibraryPane({ tabs, onInsert, onOpenRef, toast }: Props) {
   });
 
   useEffect(() => {
-    try {
-      if (place) localStorage.setItem(LOC_KEY, JSON.stringify({ bookId: place.bookId, section: place.section }));
-      else localStorage.removeItem(LOC_KEY);
-    } catch {
-      /* ignore */
-    }
+    // Moving to another book or section starts it from the top; staying put keeps the remembered scroll spot.
+    const saved = loadSaved();
+    if (!place) storeSaved(null);
+    else if (saved?.bookId !== place.bookId || saved.section !== place.section) storeSaved({ bookId: place.bookId, section: place.section });
   }, [place?.bookId, place?.section]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const book = useLiveQuery(() => (place ? db.libraryBooks.get(place.bookId) : undefined), [place?.bookId]);
@@ -483,6 +513,14 @@ function Reader({
     setSelected([]);
     const el = scroller.current;
     if (!el || !section) return;
+    if (place.restore && place.focus) {
+      const [pi, si] = place.focus;
+      requestAnimationFrame(() => {
+        const target = el.querySelector(`[data-s="${pi}:${si}"]`);
+        if (target) el.scrollTop += target.getBoundingClientRect().top - el.getBoundingClientRect().top - (place.offset ?? 0);
+      });
+      return;
+    }
     if (place.focus) {
       setFlash(place.focus);
       requestAnimationFrame(() =>
@@ -493,6 +531,46 @@ function Reader({
     }
     el.scrollTop = 0;
   }, [book.id, index, place.focus, place.nonce, section]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Remember the sentence at the top of the pane as the reader scrolls, so switching tabs or closing the app
+  // comes back to the same spot. A layout effect, so leaving the tab saves while the text is still on screen.
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el || !section) return;
+    const save = () => {
+      if (el.hidden || !el.clientHeight) return;
+      const top = el.getBoundingClientRect().top;
+      let at: [number, number] | undefined;
+      let offset = 0;
+      if (el.scrollTop > 0) {
+        for (const s of el.querySelectorAll<HTMLElement>('[data-s]')) {
+          const r = s.getBoundingClientRect();
+          if (r.bottom > top) {
+            const [pi, si] = (s.dataset.s ?? '').split(':').map(Number);
+            at = [pi, si];
+            offset = Math.round(r.top - top);
+            break;
+          }
+        }
+      }
+      storeSaved({ bookId: book.id, section: index, ...(at && { at, offset }) });
+    };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const onScroll = () => {
+      clearTimeout(timer);
+      timer = setTimeout(save, 200);
+    };
+    el.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('pagehide', save);
+    return () => {
+      el.removeEventListener('scroll', onScroll);
+      window.removeEventListener('pagehide', save);
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        save();
+      }
+    };
+  }, [book.id, index, section]);
 
   const go = (i: number, focus?: [number, number], top?: boolean) => {
     setSearch(null);
