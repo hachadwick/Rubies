@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Note, Tombstone } from '../db';
-import { emptySyncData, localChanges, mergeSyncData, sameData, type SyncData } from './merge';
+import { emptySyncData, findConflicts, heldChanges, holdConflicts, localChanges, mergeSyncData, nextBases, sameData, type SyncData } from './merge';
 
 const note = (id: string, updatedAt: number, title = id): Note => ({
   id,
@@ -72,5 +72,43 @@ describe('localChanges and sameData', () => {
     expect(sameData(a, data({ notes: [note('a', 1)], tombstones: [tomb('notes', 'x', 2)] }))).toBe(true);
     expect(sameData(a, data({ notes: [note('a', 2)], tombstones: [tomb('notes', 'x', 2)] }))).toBe(false);
     expect(sameData(a, data({ notes: [note('a', 1)] }))).toBe(false);
+  });
+});
+
+describe('notes changed on two devices', () => {
+  const edited = (id: string, updatedAt: number, bodyText: string) => ({ ...note(id, updatedAt), bodyHtml: `<p>${bodyText}</p>`, bodyText });
+
+  it('finds a note changed here and elsewhere since the last sync, even when this copy looks older', () => {
+    const local = data({ notes: [edited('a', 20, 'offline edit')] });
+    const remote = data({ notes: [edited('a', 30, 'other device')] });
+    const c = findConflicts(local, remote, { 'notes:a': 10 });
+    expect(c.map((x) => [x.id, x.local.bodyText, x.remote?.bodyText])).toEqual([['a', 'offline edit', 'other device']]);
+  });
+
+  it('is no conflict when only one side changed, or nothing differs, or the note never synced here', () => {
+    const remote = data({ notes: [edited('a', 10, 'same')] });
+    expect(findConflicts(data({ notes: [edited('a', 20, 'mine')] }), remote, { 'notes:a': 10 })).toEqual([]); // only here
+    expect(findConflicts(data({ notes: [edited('a', 10, 'same')] }), data({ notes: [edited('a', 30, 'x')] }), { 'notes:a': 10 })).toEqual([]); // only there
+    expect(findConflicts(data({ notes: [edited('a', 20, 'x')] }), data({ notes: [edited('a', 30, 'x')] }), { 'notes:a': 10 })).toEqual([]); // same words
+    expect(findConflicts(data({ notes: [edited('a', 20, 'mine')] }), data({ notes: [edited('a', 30, 'x')] }), {})).toEqual([]); // no agreed version
+  });
+
+  it('finds a note changed here but deleted elsewhere since the last sync', () => {
+    const c = findConflicts(data({ notes: [edited('a', 20, 'mine')] }), data({ tombstones: [tomb('notes', 'a', 30)] }), { 'notes:a': 10 });
+    expect(c).toHaveLength(1);
+    expect(c[0].remote).toBeNull();
+    expect(c[0].deletedAt).toBe(30);
+  });
+
+  it('holds a conflicted note: neither copy is overwritten, and its agreed version stays put', () => {
+    const local = data({ notes: [edited('a', 20, 'offline edit'), note('b', 1)] });
+    const remote = data({ notes: [edited('a', 30, 'other device'), note('b', 2)] });
+    const bases = { 'notes:a': 10, 'notes:b': 1 };
+    const conflicts = findConflicts(local, remote, bases);
+    const merged = mergeSyncData(holdConflicts(local, conflicts), remote);
+    expect(merged.notes.find((n) => n.id === 'a')?.bodyText).toBe('other device'); // the cloud keeps its copy
+    const c = heldChanges(localChanges(local, merged), conflicts);
+    expect(c.notes.put.map((n) => (n as Note).id)).toEqual(['b']); // this device keeps its copy of a
+    expect(nextBases(merged, bases, conflicts)).toEqual({ 'notes:a': 10, 'notes:b': 2 });
   });
 });

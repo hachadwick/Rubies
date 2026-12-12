@@ -2,7 +2,7 @@ import { ActionIcon, Alert, Avatar, Button, Group, Loader, Stack, Text, Tooltip 
 import { Cloud, CloudAlert, CloudCheck, CloudOff, LogOut, RefreshCw } from 'lucide-react';
 import { useState } from 'react';
 import { DRIVE_ACCESS_MESSAGE, GOOGLE_CLIENT_ID, syncSupported } from '../sync/google';
-import { reconnect, signIn, signOut, syncNow, useSyncState, type SyncState } from '../sync/sync';
+import { reconnect, showConflicts, signIn, signOut, syncNow, useSyncState, type SyncState } from '../sync/sync';
 import { timeAgo } from '../review';
 
 /** Google's "G", for the sign-in button. */
@@ -17,7 +17,17 @@ function GoogleG({ size = 18 }: { size?: number }) {
   );
 }
 
+/** Notes held until the person chooses which copy to keep, as a sentence. */
+function conflictText(s: SyncState): string | null {
+  const n = s.conflicts?.length ?? 0;
+  if (!n) return null;
+  return n === 1
+    ? 'A note was changed on two devices. Choose which copy to keep.'
+    : `${n} notes were changed on two devices. Choose which copies to keep.`;
+}
+
 function statusText(s: SyncState): string {
+  if (s.status === 'idle' && conflictText(s)) return conflictText(s)!;
   switch (s.status) {
     case 'syncing':
       return 'Syncing…';
@@ -95,6 +105,16 @@ export function SyncSettings() {
           </Text>
         </div>
       </Group>
+      {conflictText(s) && (
+        <Alert color="yellow" variant="light" p="sm">
+          <Group justify="space-between" wrap="nowrap" gap="sm">
+            <Text size="sm">{conflictText(s)}</Text>
+            <Button size="compact-sm" variant="light" color="yellow" onClick={showConflicts}>
+              Choose
+            </Button>
+          </Group>
+        </Alert>
+      )}
       {s.status === 'paused' || s.status === 'error' ? (
         <Alert color={s.status === 'error' ? 'red' : 'yellow'} variant="light" p="sm">
           <Text size="sm">{statusText(s)}</Text>
@@ -133,12 +153,14 @@ export function SyncButton({ onOpenSettings }: { onOpenSettings: () => void }) {
   // Green check when the last sync worked; red with a dot when syncing is stuck and needs a tap.
   const good = s.status === 'idle' && !!s.lastSyncedAt;
   const bad = s.status === 'error' || s.status === 'paused';
+  // Notes waiting for the person to choose which copy to keep.
+  const held = !bad && !!s.conflicts?.length;
   const icon =
     s.status === 'syncing' ? (
       <Loader size={18} />
     ) : s.status === 'offline' || s.status === 'paused' ? (
       <CloudOff />
-    ) : s.status === 'error' ? (
+    ) : s.status === 'error' || held ? (
       <CloudAlert />
     ) : good ? (
       <CloudCheck />
@@ -153,17 +175,18 @@ export function SyncButton({ onOpenSettings }: { onOpenSettings: () => void }) {
       <ActionIcon
         aria-label={label}
         pos="relative"
-        color={bad ? 'red' : good ? 'green' : undefined}
-        c={bad ? 'var(--mantine-color-red-6)' : good ? 'var(--mantine-color-green-6)' : undefined}
+        color={bad ? 'red' : held ? 'yellow' : good ? 'green' : undefined}
+        c={bad ? 'var(--mantine-color-red-6)' : held ? 'var(--mantine-color-yellow-7)' : good ? 'var(--mantine-color-green-6)' : undefined}
         onClick={() => {
-          if (s.status === 'paused' && s.needsDriveAccess) onOpenSettings();
+          if (held) showConflicts();
+          else if (s.status === 'paused' && s.needsDriveAccess) onOpenSettings();
           else if (s.status === 'paused') reconnect().catch(onOpenSettings);
           else if (s.status === 'error') onOpenSettings();
           else syncNow();
         }}
       >
         {icon}
-        {bad && (
+        {(bad || held) && (
           <span
             aria-hidden="true"
             style={{
@@ -173,7 +196,7 @@ export function SyncButton({ onOpenSettings }: { onOpenSettings: () => void }) {
               width: 9,
               height: 9,
               borderRadius: '50%',
-              background: 'var(--mantine-color-red-6)',
+              background: bad ? 'var(--mantine-color-red-6)' : 'var(--mantine-color-yellow-6)',
               boxShadow: '0 0 0 2px var(--mantine-color-body)',
             }}
           />

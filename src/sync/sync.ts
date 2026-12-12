@@ -1,6 +1,6 @@
 import Dexie from 'dexie';
 import { useSyncExternalStore } from 'react';
-import { db, FROM_SYNC, SYNCED_TABLES, type Backup, type LibraryBook } from '../db';
+import { db, FROM_SYNC, newId, SYNCED_TABLES, type Backup, type LibraryBook } from '../db';
 import { applyBooks, fetchBooks, removeBookFiles, uploadNewBooks, type BookDrive } from './books';
 import {
   deleteFile,
@@ -16,7 +16,19 @@ import {
   type Profile,
   type Token,
 } from './google';
-import { emptySyncData, localChanges, mergeSyncData, sameData, type SyncData } from './merge';
+import {
+  emptySyncData,
+  findConflicts,
+  heldChanges,
+  holdConflicts,
+  localChanges,
+  mergeSyncData,
+  nextBases,
+  sameData,
+  type SyncBases,
+  type SyncConflict,
+  type SyncData,
+} from './merge';
 
 /**
  * Keeps this device's notes, prayer list, highlights, bookmarks and Library books in step with a file in the
@@ -28,6 +40,10 @@ import { emptySyncData, localChanges, mergeSyncData, sameData, type SyncData } f
  *
  * Google's sign-in lasts about an hour. After that, syncing pauses (nothing is lost; changes wait on the device)
  * until the person taps Reconnect, because Google's window can only be opened from a tap.
+ *
+ * A note changed on this device and on another one since they last synced (say, edited here while offline) isn't
+ * settled by whose clock is later: it's held, untouched here and in the cloud, until the person chooses which copy
+ * to keep (see findConflicts in merge.ts and ConflictDialog).
  */
 
 export type SyncStatus = 'off' | 'idle' | 'syncing' | 'paused' | 'offline' | 'error';
@@ -39,10 +55,15 @@ export interface SyncState {
   error?: string;
   /** Paused because Google Drive access wasn't granted; reconnecting must show Google's consent screen again. */
   needsDriveAccess?: boolean;
+  /** Notes changed both here and on another device, waiting for the person to choose. */
+  conflicts?: SyncConflict[];
+  /** The person chose "Decide later"; the notes stay held and the sync button still shows them. */
+  conflictsHidden?: boolean;
 }
 
 const ACCOUNT_KEY = 'rubies.sync';
 const TOKEN_KEY = 'rubies.syncToken';
+const BASES_KEY = 'rubies.syncBases';
 
 interface Stored {
   account?: Profile;
@@ -91,6 +112,30 @@ function setToken(t: Token | undefined) {
   token = t;
   writeJson(TOKEN_KEY, t);
 }
+
+let bases: SyncBases = readJson<SyncBases>(BASES_KEY) ?? {};
+function setBases(b: SyncBases) {
+  bases = b;
+  writeJson(BASES_KEY, Object.keys(b).length ? b : undefined);
+}
+
+/** Fired with the ids of notes whose copy here was replaced from the cloud, so an open note can reload. */
+export const NOTES_REPLACED = 'rubies:notes-replaced';
+function notesReplaced(ids: string[]) {
+  if (ids.length && typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(NOTES_REPLACED, { detail: ids }));
+}
+
+function setConflicts(conflicts: SyncConflict[]) {
+  const before = new Set((state.conflicts ?? []).map((c) => c.key));
+  const anyNew = conflicts.some((c) => !before.has(c.key));
+  set({
+    conflicts: conflicts.length ? conflicts : undefined,
+    conflictsHidden: conflicts.length ? !!state.conflictsHidden && !anyNew : undefined,
+  });
+}
+
+/** The sync state now (for code outside React). */
+export const getSyncState = (): SyncState => state;
 
 export function useSyncState(): SyncState {
   return useSyncExternalStore(
@@ -146,8 +191,8 @@ function bookDrive(token: string): BookDrive {
 /** Our own writes also fire Dexie's change event; changes landing just after a sync are ours, not the person's. */
 let ignoreChangesUntil = 0;
 
-async function applyLocal(local: SyncData, merged: SyncData, drive: BookDrive) {
-  const c = localChanges(local, merged);
+async function applyLocal(local: SyncData, merged: SyncData, drive: BookDrive, conflicts: SyncConflict[]) {
+  const c = heldChanges(localChanges(local, merged), conflicts);
   const any = SYNCED_TABLES.some((t) => c[t].put.length || c[t].remove.length) || c.tombstones.length;
   if (!any) return;
   // New books' text is downloaded first (it can't be fetched inside a database transaction).
@@ -175,6 +220,7 @@ async function applyLocal(local: SyncData, merged: SyncData, drive: BookDrive) {
     if (c.tombstones.length) await db.tombstones.bulkPut(c.tombstones);
   });
   ignoreChangesUntil = Date.now() + 1500;
+  notesReplaced([...c.notes.put.map((n) => (n as { id: string }).id), ...c.notes.remove]);
 }
 
 async function runSync(): Promise<void> {
@@ -199,14 +245,17 @@ async function runSync(): Promise<void> {
     const drive = bookDrive(t);
     if (await uploadNewBooks(drive)) ignoreChangesUntil = Date.now() + 1500;
     const local = await readLocal();
-    const merged = mergeSyncData(local, remote);
-    await applyLocal(local, merged, drive);
+    const conflicts = findConflicts(local, remote, bases);
+    const merged = mergeSyncData(holdConflicts(local, conflicts), remote);
+    await applyLocal(local, merged, drive, conflicts);
     if (!fileId || !sameData(merged, remote)) {
       const file: Backup = { app: 'rubies', version: 1, exportedAt: new Date().toISOString(), ...merged };
       fileId = await uploadSyncFile(t, fileId, file);
     }
     // Books removed (here or on another device) no longer need their text in Drive.
     await removeBookFiles(drive, remote.libraryBooks, merged.libraryBooks);
+    setBases(nextBases(merged, bases, conflicts));
+    setConflicts(conflicts);
     const now = Date.now();
     save({ fileId, lastSyncedAt: now });
     set({ status: 'idle', lastSyncedAt: now });
@@ -244,6 +293,60 @@ export function syncNow(): Promise<void> {
   return running;
 }
 
+// --- Choosing between two copies of a note ----------------------------------------------------------------------
+
+/**
+ * Settles a note changed on two devices:
+ * - 'mine' keeps this device's copy (and sends it to the cloud), even if the cloud's looks newer.
+ * - 'cloud' takes the cloud's copy (or lets the deletion stand), replacing this device's.
+ * - 'both' takes the cloud's copy and saves this device's as a separate note.
+ */
+export async function resolveConflict(key: string, choice: 'mine' | 'cloud' | 'both'): Promise<void> {
+  const c = state.conflicts?.find((x) => x.key === key);
+  if (!c) return;
+  // The note as it is now (it may have been saved again since the sync that found the conflict).
+  const current = (await db.notes.get(c.id)) ?? c.local;
+  const cloudVersion = c.remote ? c.remote.updatedAt : c.deletedAt!;
+
+  if (choice === 'mine') {
+    // Counting the cloud's copy as seen makes this one a plain change here, so the next sync sends it up.
+    setBases({ ...bases, [key]: cloudVersion });
+    await db.notes.put({ ...current, updatedAt: Math.max(Date.now(), cloudVersion + 1) });
+  } else {
+    if (choice === 'both' && c.remote) {
+      const now = Date.now();
+      const title = current.title.trim() || 'Untitled';
+      await db.notes.add({ ...current, id: newId(), title: `${title} (copy from this device)`, createdAt: now, updatedAt: now });
+    }
+    await db.transaction('rw', db.notes, db.tombstones, async (tx) => {
+      (tx as unknown as Record<string, unknown>)[FROM_SYNC] = true;
+      if (c.remote) {
+        await db.notes.put(c.remote);
+      } else {
+        await db.notes.delete(c.id);
+        await db.tombstones.put({ key, table: 'notes', id: c.id, deletedAt: c.deletedAt! });
+      }
+    });
+    const next = { ...bases };
+    if (c.remote) next[key] = c.remote.updatedAt;
+    else delete next[key];
+    setBases(next);
+    notesReplaced([c.id]);
+  }
+  setConflicts((state.conflicts ?? []).filter((x) => x.key !== key));
+  await syncNow();
+}
+
+/** Hides the conflicts dialog for now ("Decide later"); the notes stay held until the person chooses. */
+export function hideConflicts() {
+  set({ conflictsHidden: true });
+}
+
+/** Shows the conflicts dialog again (from the sync button). */
+export function showConflicts() {
+  set({ conflictsHidden: false });
+}
+
 // --- Signing in and out -----------------------------------------------------------------------------------------
 
 /** Signs in with Google (from a tap) and syncs straight away. */
@@ -253,7 +356,11 @@ export async function signIn(): Promise<void> {
     // `consent` so Google shows the Drive checkbox again if it was left unticked last time.
     const t = await requestToken({ prompt: 'select_account consent' });
     const account = await getProfile(t.accessToken);
-    if (stored.account && stored.account.email !== account.email) save({ fileId: undefined, lastSyncedAt: undefined });
+    if (stored.account && stored.account.email !== account.email) {
+      save({ fileId: undefined, lastSyncedAt: undefined });
+      setBases({});
+      setConflicts([]);
+    }
     setToken(t);
     save({ account });
     set({ account, status: 'idle', lastSyncedAt: stored.lastSyncedAt, needsDriveAccess: false });
@@ -285,7 +392,8 @@ export async function signOut(): Promise<void> {
   setToken(undefined);
   stored = {};
   writeJson(ACCOUNT_KEY, undefined);
-  set({ status: 'off', account: undefined, lastSyncedAt: undefined, error: undefined });
+  setBases({});
+  set({ status: 'off', account: undefined, lastSyncedAt: undefined, error: undefined, conflicts: undefined, conflictsHidden: undefined });
   if (t) await revokeToken(t);
 }
 

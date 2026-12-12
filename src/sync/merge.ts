@@ -100,3 +100,108 @@ export const emptySyncData = (): SyncData => ({
   libraryBookmarks: [],
   tombstones: [],
 });
+
+// --- Notes changed on two devices -------------------------------------------------------------------------------
+
+/**
+ * For each note, the version this device last agreed on with the cloud ("notes:id" → updatedAt). With it, a sync
+ * can tell "changed here", "changed elsewhere" and "changed in both places" apart, instead of trusting whichever
+ * copy's clock says is newer. A device that was offline (or whose clock is off) can have the copy the person wants
+ * and still look older.
+ */
+export type SyncBases = Record<string, number>;
+
+/** A note changed on this device and, since the last sync, changed (or deleted) on another device too. */
+export interface SyncConflict {
+  key: string;
+  id: string;
+  /** This device's copy. */
+  local: Note;
+  /** The cloud's copy; null when another device deleted it. */
+  remote: Note | null;
+  /** When it was deleted elsewhere, if it was. */
+  deletedAt?: number;
+}
+
+/** Whether two copies of a note say the same thing (so an edit "conflict" with no real difference is no conflict). */
+export function sameNoteContent(a: Note, b: Note): boolean {
+  return (
+    a.title === b.title &&
+    (a.kind ?? 'sermon') === (b.kind ?? 'sermon') &&
+    a.date === b.date &&
+    a.speaker === b.speaker &&
+    a.church === b.church &&
+    a.passage === b.passage &&
+    a.bodyHtml === b.bodyHtml &&
+    JSON.stringify(a.ink ?? []) === JSON.stringify(b.ink ?? [])
+  );
+}
+
+/**
+ * Notes where picking the newer copy by its time could quietly throw away someone's work: changed on this device
+ * since the last sync, and changed differently (or deleted) in the cloud since then too. A note this device has
+ * never synced has no agreed version, so it's merged as usual.
+ */
+export function findConflicts(local: SyncData, remote: SyncData, bases: SyncBases): SyncConflict[] {
+  const theirs = new Map((remote.notes ?? []).map((n) => [n.id, n]));
+  const theirTombs = new Map((remote.tombstones ?? []).map((t) => [t.key, t.deletedAt]));
+  const out: SyncConflict[] = [];
+  for (const mine of local.notes ?? []) {
+    const key = `notes:${mine.id}`;
+    const base = bases[key];
+    if (base === undefined || mine.updatedAt === base) continue; // not changed here since the last sync
+    const r = theirs.get(mine.id);
+    if (r) {
+      if (r.updatedAt !== base && r.updatedAt !== mine.updatedAt && !sameNoteContent(mine, r)) {
+        out.push({ key, id: mine.id, local: mine, remote: r });
+      }
+    } else {
+      const deletedAt = theirTombs.get(key);
+      if (deletedAt !== undefined && deletedAt > base) out.push({ key, id: mine.id, local: mine, remote: null, deletedAt });
+    }
+  }
+  return out;
+}
+
+/**
+ * This device's data with each conflicted note set aside: the cloud's copy stands in for it (or it's left out, if
+ * deleted elsewhere), so the merge neither uploads this device's copy nor counts it as newer. Applying the merge
+ * must then leave those notes alone here until the person chooses (see heldChanges).
+ */
+export function holdConflicts(local: SyncData, conflicts: SyncConflict[]): SyncData {
+  if (!conflicts.length) return local;
+  const held = new Map(conflicts.map((c) => [c.id, c]));
+  const notes: Note[] = [];
+  for (const n of local.notes) {
+    const c = held.get(n.id);
+    if (!c) notes.push(n);
+    else if (c.remote) notes.push(c.remote);
+  }
+  return { ...local, notes };
+}
+
+/** Takes the conflicted notes out of what localChanges would change on this device. */
+export function heldChanges<C extends ReturnType<typeof localChanges>>(c: C, conflicts: SyncConflict[]): C {
+  if (!conflicts.length) return c;
+  const ids = new Set(conflicts.map((x) => x.id));
+  const keys = new Set(conflicts.map((x) => x.key));
+  return {
+    ...c,
+    notes: {
+      put: c.notes.put.filter((n) => !ids.has((n as Note).id)),
+      remove: c.notes.remove.filter((id) => !ids.has(id)),
+    },
+    tombstones: c.tombstones.filter((t) => !keys.has(t.key)),
+  };
+}
+
+/** The agreed versions after a sync: every note in the merged data, keeping the old ones for notes still undecided. */
+export function nextBases(merged: SyncData, prev: SyncBases, conflicts: SyncConflict[]): SyncBases {
+  const out: SyncBases = {};
+  for (const n of merged.notes) out[`notes:${n.id}`] = n.updatedAt;
+  for (const c of conflicts) {
+    if (prev[c.key] !== undefined) out[c.key] = prev[c.key];
+    else delete out[c.key];
+  }
+  return out;
+}

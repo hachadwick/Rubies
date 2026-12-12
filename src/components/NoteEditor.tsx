@@ -33,6 +33,7 @@ import { SERIF } from '../theme';
 import { Quote, QuoteCite } from '../quote';
 import type { Insertion } from '../insertion';
 import { isStale, reviewedAt, timeAgo } from '../review';
+import { NOTES_REPLACED } from '../sync/sync';
 
 interface Props {
   noteId: string;
@@ -47,8 +48,16 @@ interface Props {
 
 export function NoteEditor(props: Props) {
   const [note, setNote] = useState<Note | null | undefined>(undefined);
+  // Bumped when the note is replaced from the cloud, so the editor starts again from the new copy.
+  const [rev, setRev] = useState(0);
   useEffect(() => {
     db.notes.get(props.noteId).then((n) => setNote(n ?? null));
+  }, [props.noteId]);
+  const reload = useCallback(() => {
+    db.notes.get(props.noteId).then((n) => {
+      setNote(n ?? null);
+      setRev((r) => r + 1);
+    });
   }, [props.noteId]);
 
   if (note === undefined)
@@ -70,7 +79,7 @@ export function NoteEditor(props: Props) {
         </Stack>
       </section>
     );
-  return <Editor_ key={note.id} initial={note} {...props} />;
+  return <Editor_ key={`${note.id}:${rev}`} initial={note} reload={reload} {...props} />;
 }
 
 const DETAILS_KEY = 'rubies.noteDetails';
@@ -128,7 +137,7 @@ function FloatInput({ alwaysFloat, onFocus, onBlur, ...props }: TextInputProps &
   );
 }
 
-function Editor_({ initial, onBack, registerInserter, toast, reviewEveryDays }: Props & { initial: Note }) {
+function Editor_({ initial, reload, onBack, registerInserter, toast, reviewEveryDays }: Props & { initial: Note; reload: () => void }) {
   const [lastReviewedAt, setLastReviewedAt] = useState(initial.lastReviewedAt);
   const [meta, setMeta] = useState(() => ({
     title: initial.title,
@@ -191,6 +200,16 @@ function Editor_({ initial, onBack, registerInserter, toast, reviewEveryDays }: 
     },
     [flush],
   );
+
+  // When syncing replaces this note with another device's copy, start again from that copy, unless there are
+  // changes here still waiting to be saved (then this copy is the newer one and the next sync sends it up).
+  useEffect(() => {
+    const onReplaced = (e: Event) => {
+      if (timer.current === undefined && (e as CustomEvent<string[]>).detail.includes(initial.id)) reload();
+    };
+    window.addEventListener(NOTES_REPLACED, onReplaced);
+    return () => window.removeEventListener(NOTES_REPLACED, onReplaced);
+  }, [initial.id, reload]);
 
   // Save when leaving the note, closing the app, or switching away on iPad/Android.
   useEffect(() => {

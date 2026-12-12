@@ -22,6 +22,7 @@ import { takeDueReminders } from './prayer';
 import { useSettings } from './settings';
 import { preloadGoogle } from './sync/google';
 import { startSync } from './sync/sync';
+import { ConflictDialog } from './components/ConflictDialog';
 
 const LOC_KEY = 'rubies.location';
 const READER_KEY = 'rubies.reader';
@@ -234,6 +235,7 @@ export default function App() {
         />
       )}
 
+      <ConflictDialog />
       <PrayerList opened={showPrayers} onClose={() => setShowPrayers(false)} onOpenNote={openNote} />
 
       {!wide && (
