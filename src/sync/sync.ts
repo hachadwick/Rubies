@@ -1,6 +1,6 @@
 import Dexie from 'dexie';
 import { useSyncExternalStore } from 'react';
-import { db, FROM_SYNC, newId, SYNCED_TABLES, type Backup, type LibraryBook } from '../db';
+import { db, FROM_SYNC, newId, SYNCED_TABLES, type Backup, type LibraryBook, type Note, type Prayer } from '../db';
 import { applyBooks, fetchBooks, removeBookFiles, uploadNewBooks, type BookDrive } from './books';
 import {
   deleteFile,
@@ -41,7 +41,7 @@ import {
  * Google's sign-in lasts about an hour. After that, syncing pauses (nothing is lost; changes wait on the device)
  * until the person taps Reconnect, because Google's window can only be opened from a tap.
  *
- * A note changed on this device and on another one since they last synced (say, edited here while offline) isn't
+ * A note or prayer request changed on this device and on another one since they last synced (say, edited here while offline) isn't
  * settled by whose clock is later: it's held, untouched here and in the cloud, until the person chooses which copy
  * to keep (see findConflicts in merge.ts and ConflictDialog).
  */
@@ -55,7 +55,7 @@ export interface SyncState {
   error?: string;
   /** Paused because Google Drive access wasn't granted; reconnecting must show Google's consent screen again. */
   needsDriveAccess?: boolean;
-  /** Notes changed both here and on another device, waiting for the person to choose. */
+  /** Notes and prayer requests changed both here and on another device, waiting for the person to choose. */
   conflicts?: SyncConflict[];
   /** The person chose "Decide later"; the notes stay held and the sync button still shows them. */
   conflictsHidden?: boolean;
@@ -293,51 +293,55 @@ export function syncNow(): Promise<void> {
   return running;
 }
 
-// --- Choosing between two copies of a note ----------------------------------------------------------------------
+// --- Choosing between two copies -------------------------------------------------------------------------------
 
 /**
- * Settles a note changed on two devices:
+ * Settles a note or prayer request changed on two devices:
  * - 'mine' keeps this device's copy (and sends it to the cloud), even if the cloud's looks newer.
  * - 'cloud' takes the cloud's copy (or lets the deletion stand), replacing this device's.
- * - 'both' takes the cloud's copy and saves this device's as a separate note.
+ * - 'both' takes the cloud's copy and saves this device's as a separate note or request.
  */
 export async function resolveConflict(key: string, choice: 'mine' | 'cloud' | 'both'): Promise<void> {
   const c = state.conflicts?.find((x) => x.key === key);
   if (!c) return;
-  // The note as it is now (it may have been saved again since the sync that found the conflict).
-  const current = (await db.notes.get(c.id)) ?? c.local;
+  const table = db.table<Note | Prayer, string>(c.table);
+  // The record as it is now (it may have been saved again since the sync that found the conflict).
+  const current = (await table.get(c.id)) ?? c.local;
   const cloudVersion = c.remote ? c.remote.updatedAt : c.deletedAt!;
 
   if (choice === 'mine') {
     // Counting the cloud's copy as seen makes this one a plain change here, so the next sync sends it up.
     setBases({ ...bases, [key]: cloudVersion });
-    await db.notes.put({ ...current, updatedAt: Math.max(Date.now(), cloudVersion + 1) });
+    await table.put({ ...current, updatedAt: Math.max(Date.now(), cloudVersion + 1) });
   } else {
     if (choice === 'both' && c.remote) {
       const now = Date.now();
-      const title = current.title.trim() || 'Untitled';
-      await db.notes.add({ ...current, id: newId(), title: `${title} (copy from this device)`, createdAt: now, updatedAt: now });
+      const copy =
+        c.table === 'notes'
+          ? { ...(current as Note), title: `${(current as Note).title.trim() || 'Untitled'} (copy from this device)` }
+          : { ...current };
+      await table.add({ ...copy, id: newId(), createdAt: now, updatedAt: now });
     }
-    await db.transaction('rw', db.notes, db.tombstones, async (tx) => {
+    await db.transaction('rw', table, db.tombstones, async (tx) => {
       (tx as unknown as Record<string, unknown>)[FROM_SYNC] = true;
       if (c.remote) {
-        await db.notes.put(c.remote);
+        await table.put(c.remote);
       } else {
-        await db.notes.delete(c.id);
-        await db.tombstones.put({ key, table: 'notes', id: c.id, deletedAt: c.deletedAt! });
+        await table.delete(c.id);
+        await db.tombstones.put({ key, table: c.table, id: c.id, deletedAt: c.deletedAt! });
       }
     });
     const next = { ...bases };
     if (c.remote) next[key] = c.remote.updatedAt;
     else delete next[key];
     setBases(next);
-    notesReplaced([c.id]);
+    if (c.table === 'notes') notesReplaced([c.id]);
   }
   setConflicts((state.conflicts ?? []).filter((x) => x.key !== key));
   await syncNow();
 }
 
-/** Hides the conflicts dialog for now ("Decide later"); the notes stay held until the person chooses. */
+/** Hides the conflicts dialog for now ("Decide later"); the records stay held until the person chooses. */
 export function hideConflicts() {
   set({ conflictsHidden: true });
 }

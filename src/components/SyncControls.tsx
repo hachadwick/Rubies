@@ -17,13 +17,14 @@ function GoogleG({ size = 18 }: { size?: number }) {
   );
 }
 
-/** Notes held until the person chooses which copy to keep, as a sentence. */
+/** Notes and prayer requests held until the person chooses which copy to keep, as a sentence. */
 function conflictText(s: SyncState): string | null {
   const n = s.conflicts?.length ?? 0;
   if (!n) return null;
-  return n === 1
-    ? 'A note was changed on two devices. Choose which copy to keep.'
-    : `${n} notes were changed on two devices. Choose which copies to keep.`;
+  const notes = s.conflicts!.filter((c) => c.table === 'notes').length;
+  if (n === 1) return `A ${notes ? 'note' : 'prayer request'} was changed on two devices. Choose which copy to keep.`;
+  const what = notes === n ? 'notes' : notes === 0 ? 'prayer requests' : 'notes and prayer requests';
+  return `${n} ${what} were changed on two devices. Choose which copies to keep.`;
 }
 
 function statusText(s: SyncState): string {
@@ -153,7 +154,7 @@ export function SyncButton({ onOpenSettings }: { onOpenSettings: () => void }) {
   // Green check when the last sync worked; red with a dot when syncing is stuck and needs a tap.
   const good = s.status === 'idle' && !!s.lastSyncedAt;
   const bad = s.status === 'error' || s.status === 'paused';
-  // Notes waiting for the person to choose which copy to keep.
+  // Notes and prayer requests waiting for the person to choose which copy to keep.
   const held = !bad && !!s.conflicts?.length;
   const icon =
     s.status === 'syncing' ? (

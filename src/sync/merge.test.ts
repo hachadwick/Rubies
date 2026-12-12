@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Note, Tombstone } from '../db';
+import type { Note, Prayer, Tombstone } from '../db';
 import { emptySyncData, findConflicts, heldChanges, holdConflicts, localChanges, mergeSyncData, nextBases, sameData, type SyncData } from './merge';
 
 const note = (id: string, updatedAt: number, title = id): Note => ({
@@ -110,5 +110,35 @@ describe('notes changed on two devices', () => {
     const c = heldChanges(localChanges(local, merged), conflicts);
     expect(c.notes.put.map((n) => (n as Note).id)).toEqual(['b']); // this device keeps its copy of a
     expect(nextBases(merged, bases, conflicts)).toEqual({ 'notes:a': 10, 'notes:b': 2 });
+  });
+});
+
+describe('prayer requests changed on two devices', () => {
+  const prayer = (id: string, updatedAt: number, text: string, extra: Partial<Prayer> = {}): Prayer => ({ id, text, createdAt: 1, updatedAt, ...extra });
+
+  it('finds a request changed here and elsewhere since the last sync', () => {
+    const c = findConflicts(data({ prayers: [prayer('p', 20, 'mine')] }), data({ prayers: [prayer('p', 30, 'theirs')] }), { 'prayers:p': 10 });
+    expect(c.map((x) => [x.table, x.id])).toEqual([['prayers', 'p']]);
+  });
+
+  it('does not count a reminder being shown as a change worth asking about', () => {
+    const c = findConflicts(
+      data({ prayers: [prayer('p', 20, 'same', { remindedOn: '2026-12-01' })] }),
+      data({ prayers: [prayer('p', 30, 'same', { remindedOn: '2026-12-02' })] }),
+      { 'prayers:p': 10 },
+    );
+    expect(c).toEqual([]);
+  });
+
+  it('holds a conflicted request without touching notes', () => {
+    const local = data({ prayers: [prayer('p', 20, 'mine')], notes: [note('a', 1)] });
+    const remote = data({ prayers: [prayer('p', 30, 'theirs')], notes: [note('a', 2)] });
+    const bases = { 'prayers:p': 10, 'notes:a': 1 };
+    const conflicts = findConflicts(local, remote, bases);
+    const merged = mergeSyncData(holdConflicts(local, conflicts), remote);
+    const c = heldChanges(localChanges(local, merged), conflicts);
+    expect(c.prayers.put).toEqual([]);
+    expect(c.notes.put.map((n) => (n as Note).id)).toEqual(['a']);
+    expect(nextBases(merged, bases, conflicts)).toEqual({ 'prayers:p': 10, 'notes:a': 2 });
   });
 });

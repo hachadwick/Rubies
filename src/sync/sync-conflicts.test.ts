@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Note, Tombstone } from '../db';
+import type { Note, Prayer, Tombstone } from '../db';
 
 /**
  * A note edited on this device while it was offline, and on another device in the meantime: the sync holds it and
@@ -50,7 +50,7 @@ beforeAll(async () => {
   dbm = await import('../db');
 });
 
-type File = { notes: Note[]; tombstones: Tombstone[] };
+type File = { notes: Note[]; prayers: Prayer[]; tombstones: Tombstone[] };
 const cloud = () => [...files.values()].find((f) => f.name === 'rubies-sync.json')!.data as File;
 const cloudNote = (id: string) => cloud().notes.find((x) => x.id === id);
 const note = (id: string, updatedAt: number, bodyText: string): Note => ({
@@ -150,5 +150,40 @@ describe('a note changed on two devices', () => {
     await sync.syncNow();
     expect(conflicts()).toEqual([]);
     expect(cloudNote('n5')?.bodyText).toBe('offline edit');
+  });
+});
+
+describe('a prayer request changed on two devices', () => {
+  const cloudPrayer = (id: string) => cloud().prayers.find((x) => x.id === id);
+
+  async function prayerConflictOn(id: string) {
+    const { db } = dbm;
+    await db.prayers.put({ id, text: 'For Grandma', createdAt: 1, updatedAt: 1000 });
+    await sync.syncNow();
+    await db.prayers.put({ id, text: 'For Grandma: surgery Tuesday', createdAt: 1, updatedAt: 2000 });
+    const f = cloud();
+    f.prayers = f.prayers.map((x) => (x.id === id ? { ...x, text: 'For Grandma', answeredAt: 2500, updatedAt: 3000 } : x));
+    await sync.syncNow();
+  }
+
+  it('is held and asked about', async () => {
+    await prayerConflictOn('p1');
+    expect(conflicts().map((c) => [c.table, c.id])).toEqual([['prayers', 'p1']]);
+    expect((await dbm.db.prayers.get('p1'))?.text).toBe('For Grandma: surgery Tuesday');
+    expect(cloudPrayer('p1')?.answeredAt).toBe(2500);
+  });
+
+  it("keeps this device's copy when chosen", async () => {
+    await sync.resolveConflict('prayers:p1', 'mine');
+    expect(conflicts()).toEqual([]);
+    expect(cloudPrayer('p1')?.text).toBe('For Grandma: surgery Tuesday');
+  });
+
+  it('keeps both, as two requests', async () => {
+    await prayerConflictOn('p2');
+    await sync.resolveConflict('prayers:p2', 'both');
+    expect(conflicts()).toEqual([]);
+    expect((await dbm.db.prayers.get('p2'))?.answeredAt).toBe(2500);
+    expect(cloud().prayers.filter((x) => x.id !== 'p1' && x.id !== 'p2' && x.text === 'For Grandma: surgery Tuesday')).toHaveLength(1); // the copy
   });
 });

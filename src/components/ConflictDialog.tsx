@@ -1,15 +1,60 @@
 import { Badge, Button, Group, Modal, Paper, SimpleGrid, Stack, Text, ThemeIcon, Title } from '@mantine/core';
 import { CloudDownload, Copy, GitCompareArrows, MonitorSmartphone } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
-import type { Note } from '../db';
+import type { Note, Prayer } from '../db';
 import type { SyncConflict } from '../sync/merge';
 import { hideConflicts, resolveConflict, useSyncState } from '../sync/sync';
-import { noteTitle } from '../util';
+import { formatDate, noteTitle } from '../util';
 
 const when = (ms: number) =>
   new Date(ms).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
-function Copy_({ label, icon, note, newer, deletedAt }: { label: string; icon: ReactNode; note: Note | null; newer: boolean; deletedAt?: number }) {
+/** One copy of a note: its title and the start of its text. */
+function NotePreview({ note }: { note: Note }) {
+  return (
+    <>
+      <Text fw={600} size="sm" truncate>
+        {noteTitle(note)}
+      </Text>
+      <Text size="sm" c="dimmed" lineClamp={5} style={{ whiteSpace: 'pre-line' }}>
+        {note.bodyText.trim() || (note.ink.length ? '(handwritten)' : '(no text)')}
+      </Text>
+    </>
+  );
+}
+
+/** One copy of a prayer request: what it says, and its follow-up date and answered state. */
+function PrayerPreview({ prayer }: { prayer: Prayer }) {
+  const details = [
+    prayer.answeredAt ? `Answered ${formatDate(new Date(prayer.answeredAt).toISOString().slice(0, 10))}` : 'Not answered yet',
+    prayer.followUpOn ? `Follow up ${formatDate(prayer.followUpOn)}` : 'No follow-up date',
+  ];
+  return (
+    <>
+      <Text size="sm" lineClamp={5} style={{ whiteSpace: 'pre-line' }}>
+        {prayer.text.trim() || '(no text)'}
+      </Text>
+      <Text size="xs" c="dimmed" mt={4}>
+        {details.join(' · ')}
+      </Text>
+    </>
+  );
+}
+
+function Copy_({
+  label,
+  icon,
+  c,
+  side,
+  newer,
+}: {
+  label: string;
+  icon: ReactNode;
+  c: SyncConflict;
+  side: 'local' | 'remote';
+  newer: boolean;
+}) {
+  const rec = side === 'local' ? c.local : c.remote;
   return (
     <Paper withBorder radius="md" p="sm" style={{ minWidth: 0 }}>
       <Group gap={6} wrap="nowrap" mb={4}>
@@ -23,21 +68,16 @@ function Copy_({ label, icon, note, newer, deletedAt }: { label: string; icon: R
           </Badge>
         )}
       </Group>
-      {note ? (
+      {rec ? (
         <>
           <Text size="xs" c="dimmed" mb={6}>
-            Saved {when(note.updatedAt)}
+            Saved {when(rec.updatedAt)}
           </Text>
-          <Text fw={600} size="sm" truncate>
-            {noteTitle(note)}
-          </Text>
-          <Text size="sm" c="dimmed" lineClamp={5} style={{ whiteSpace: 'pre-line' }}>
-            {note.bodyText.trim() || (note.ink.length ? '(handwritten)' : '(no text)')}
-          </Text>
+          {c.table === 'notes' ? <NotePreview note={rec as Note} /> : <PrayerPreview prayer={rec as Prayer} />}
         </>
       ) : (
         <Text size="sm" c="dimmed">
-          Deleted on another device{deletedAt ? ` ${when(deletedAt)}` : ''}.
+          Deleted on another device{c.deletedAt ? ` ${when(c.deletedAt)}` : ''}.
         </Text>
       )}
     </Paper>
@@ -45,8 +85,9 @@ function Copy_({ label, icon, note, newer, deletedAt }: { label: string; icon: R
 }
 
 /**
- * Asks which copy of a note to keep when it was changed on this device and on another one since they last synced
- * (for example, edited here while offline). Until the person chooses, the note is left as it is here and in the cloud.
+ * Asks which copy of a note or prayer request to keep when it was changed on this device and on another one since
+ * they last synced (for example, edited here while offline). Until the person chooses, it's left as it is here and in
+ * the cloud.
  */
 export function ConflictDialog() {
   const s = useSyncState();
@@ -66,6 +107,7 @@ export function ConflictDialog() {
   };
 
   const mineNewer = !!c && (c.remote ? c.local.updatedAt > c.remote.updatedAt : c.local.updatedAt > (c.deletedAt ?? 0));
+  const thing = c?.table === 'prayers' ? 'prayer request' : 'note';
 
   return (
     <Modal opened={opened} onClose={hideConflicts} withCloseButton={false} size={620} padding="xl" aria-labelledby="conflict-title">
@@ -76,7 +118,7 @@ export function ConflictDialog() {
               <GitCompareArrows size={26} />
             </ThemeIcon>
             <Title order={3} id="conflict-title" fz="lg">
-              {c.remote ? 'This note was changed on two devices' : 'This note was deleted on another device'}
+              {c.remote ? `This ${thing} was changed on two devices` : `This ${thing} was deleted on another device`}
             </Title>
             <Text c="dimmed" size="sm">
               {c.remote
@@ -86,19 +128,13 @@ export function ConflictDialog() {
             </Text>
           </Stack>
           <SimpleGrid cols={{ base: 1, xs: 2 }} spacing="sm">
-            <Copy_ label="On this device" icon={<MonitorSmartphone size={16} />} note={c.local} newer={mineNewer} />
-            <Copy_
-              label="From the cloud"
-              icon={<CloudDownload size={16} />}
-              note={c.remote}
-              newer={!mineNewer}
-              deletedAt={c.deletedAt}
-            />
+            <Copy_ label="On this device" icon={<MonitorSmartphone size={16} />} c={c} side="local" newer={mineNewer} />
+            <Copy_ label="From the cloud" icon={<CloudDownload size={16} />} c={c} side="remote" newer={!mineNewer} />
           </SimpleGrid>
           <Stack gap="xs">
             <Group grow gap="sm">
               <Button onClick={choose('mine')} loading={busy === 'mine'} disabled={!!busy && busy !== 'mine'} data-autofocus>
-                {c.remote ? 'Keep this device’s copy' : 'Keep the note'}
+                {c.remote ? 'Keep this device’s copy' : `Keep the ${thing}`}
               </Button>
               <Button variant="light" onClick={choose('cloud')} loading={busy === 'cloud'} disabled={!!busy && busy !== 'cloud'}>
                 {c.remote ? 'Use the cloud copy' : 'Delete it'}
@@ -106,7 +142,7 @@ export function ConflictDialog() {
             </Group>
             {c.remote && (
               <Button variant="default" leftSection={<Copy size={16} />} onClick={choose('both')} loading={busy === 'both'} disabled={!!busy && busy !== 'both'}>
-                Keep both (save this device’s as a separate note)
+                {`Keep both (save this device’s as a separate ${c.table === 'prayers' ? 'request' : 'note'})`}
               </Button>
             )}
             <Button variant="subtle" color="gray" onClick={hideConflicts} disabled={!!busy}>
